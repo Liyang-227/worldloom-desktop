@@ -1,0 +1,120 @@
+import { _electron as electron, type ElectronApplication, type Page } from 'playwright'
+import { expect } from '@playwright/test'
+import { fileURLToPath } from 'node:url'
+import path from 'node:path'
+import fs from 'node:fs'
+import os from 'node:os'
+
+export const PROJECT_ROOT = fileURLToPath(new URL('../..', import.meta.url))
+
+export interface LaunchedApp {
+  app: ElectronApplication
+  page: Page
+  errors: string[]
+  userData: string
+  sampleRoot: string
+  close: () => Promise<void>
+}
+
+/** Launch the built desktop app against a throwaway userData directory. */
+export async function launchWorldloom(extraEnv: Record<string, string> = {}): Promise<LaunchedApp> {
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'worldloom-e2e-'))
+  const env = { ...process.env, WORLDLOOM_USER_DATA: userData, ...extraEnv }
+  delete env.ELECTRON_RENDERER_URL
+  const app = await electron.launch({ args: ['.'], cwd: PROJECT_ROOT, env })
+  const page = await app.firstWindow()
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`))
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(`console: ${message.text()}`)
+  })
+  await page.waitForLoadState('domcontentloaded')
+  await page.waitForTimeout(700)
+  let closed = false
+  const close = async (): Promise<void> => {
+    if (closed) return
+    closed = true
+    let forceTimer: ReturnType<typeof setTimeout> | null = null
+    try {
+      // If a test ends while a manuscript is still dirty, the app's real close
+      // guard correctly pauses Playwright's generic close request. Teardown then
+      // force-exits the process instead of waiting for a human decision.
+      await Promise.race([
+        app.close().catch(() => undefined),
+        new Promise<void>((resolve) => {
+          forceTimer = setTimeout(() => {
+            void (async () => {
+              try {
+                await app.evaluate(({ app }) => app.exit(0))
+              } catch {
+                /* the process may have exited in the meantime */
+              }
+              resolve()
+            })()
+          }, 2500)
+        })
+      ])
+    } catch {
+      /* the app may already have exited through its own close button */
+    } finally {
+      if (forceTimer) clearTimeout(forceTimer)
+    }
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    try {
+      fs.rmSync(userData, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 })
+    } catch {
+      /* best-effort cleanup; temp dirs live outside the workspace */
+    }
+  }
+  return {
+    app,
+    page,
+    errors,
+    userData,
+    sampleRoot: path.join(userData, 'sample-workspaces', 'zhongzhou-v1'),
+    close
+  }
+}
+
+/** Click the welcome screen's primary sample action and wait for the workspace. */
+export async function openSample(page: Page): Promise<void> {
+  await page.getByRole('button', { name: /载入示例世界/ }).click()
+  await expect(page.locator('.wl-appbar')).toBeVisible({ timeout: 15_000 })
+  await expect(page.locator('.wl-header-name')).toHaveText('README.md')
+  await expect(page.locator('.cm-content')).toBeVisible()
+  await page.waitForTimeout(350)
+}
+
+/** Read project file contents from disk. */
+export function readProjectFile(root: string, relPath: string): string {
+  return fs.readFileSync(path.join(root, ...relPath.split('/')), 'utf8')
+}
+
+/** Open the settings dialog from the workspace appbar. */
+export async function openSettings(page: Page): Promise<void> {
+  await page.getByRole('button', { name: '打开设置' }).click()
+  await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible()
+}
+
+/** Fill the three connection fields and save. */
+export async function connectModel(
+  page: Page,
+  options: { baseUrl: string; model: string; apiKey?: string; testFirst?: boolean }
+): Promise<void> {
+  const dialog = page.getByRole('dialog', { name: '设置' })
+  await dialog.getByLabel(/^接口地址/).fill(options.baseUrl)
+  await dialog.getByLabel(/^模型\s/).fill(options.model)
+  if (options.apiKey !== undefined) {
+    await dialog.locator('input[type="password"]').fill(options.apiKey)
+  }
+  if (options.testFirst) {
+    await dialog.getByRole('button', { name: /测试连接/ }).click()
+    const notice = dialog.locator('.stg-notice.is-ok')
+    await expect(notice).toContainText('连接成功')
+    // The dialog adds its own verdict + latency; main's prefix must be stripped.
+    await expect(notice).not.toContainText('：连接成功')
+    await expect(notice).toContainText(/连接成功（\d+ ms）：服务正常/)
+  }
+  await dialog.getByRole('button', { name: '保存设置' }).click()
+  await expect(page.getByRole('dialog', { name: '设置' })).toBeHidden()
+}

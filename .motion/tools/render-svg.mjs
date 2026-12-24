@@ -1,0 +1,13 @@
+import sharp from 'sharp';
+import fs from 'node:fs';
+const [,, svgPath, outPath, sizeArg, bgArg] = process.argv;
+const size = Number(sizeArg || 512);
+const bg = bgArg || null;
+let img = sharp(Buffer.from(fs.readFileSync(svgPath)), { density: Math.max(72, Math.round(72 * size / 256)) });
+const meta = await sharp(Buffer.from(fs.readFileSync(svgPath))).metadata();
+const w = meta.width || 256, h = meta.height || 256;
+const scale = size / Math.max(w, h);
+img = sharp(Buffer.from(fs.readFileSync(svgPath)), { density: 72 * Math.max(4, scale * 4) }).resize(Math.round(w * scale), Math.round(h * scale));
+if (bg) img = img.flatten({ background: bg });
+await img.png().toFile(outPath);
+console.log('rendered', outPath, Math.round(w*scale), 'x', Math.round(h*scale));

@@ -1,0 +1,78 @@
+name: Bug 报告 / Bug report
+description: 报告可复现的缺陷；安全问题请不要使用公开 Issue。
+title: "[Bug] "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢你帮助改进 Worldloom 织界！提交前请先搜索已有 Issue。
+        如果问题涉及 API Key 泄漏、路径越权或 IPC 边界绕过，请按仓库 SECURITY.md 私下报告，不要公开。
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 发生了什么
+      description: 简要说明问题与影响。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开……
+        2. 输入……
+        3. 点击……
+      render: markdown
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+      description: 如有错误提示或控制台日志请贴出；请先移除 API Key、真实稿件等敏感内容。
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Worldloom 版本
+      placeholder: "例如 0.2.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: 运行方式
+      options:
+        - Windows 安装包
+        - 免安装 win-unpacked
+        - 从源码 npm run dev
+        - 从源码 npm start
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: 操作系统
+      placeholder: "例如 Windows 11 23H2 x64"
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: 其他信息
+      description: 截图、录屏、是否使用真实模型服务或本地 Mock 等。
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已搜索已有 Issue，且没有公开任何 API Key、个人路径或未公开作品内容。
+          required: true

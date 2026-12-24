@@ -1,0 +1,813 @@
+/* Worldloom — welcome screen.
+   Palette, type and motion tokens live in styles/tokens.css.
+   Composition: tri-bar / topbar / [hero | loom art] / workflow strip.
+   All selectors are prefixed with .wl- so load order against base.css is safe. */
+
+.wl-welcome {
+  --wl-pad: clamp(28px, 3.6vw, 64px);
+  --wl-wordmark: clamp(56px, 6.8vw, 104px);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  color: var(--ink);
+  user-select: none;
+  isolation: isolate;
+}
+
+/* ── tri-bar ─────────────────────────────────────────────── */
+.wl-welcome .wl-tribar {
+  flex: none;
+  width: 100%;
+  transform-origin: 0 50%;
+}
+
+/* ── topbar ──────────────────────────────────────────────── */
+.wl-welcome .wl-topbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 56px;
+  /* Leave the top-right 140px free for the frameless window controls that App
+     renders over the top 44px strip; the bar itself stays draggable. */
+  padding: 0 calc(var(--wl-pad) + 140px) 0 var(--wl-pad);
+  border-bottom: 1px solid var(--rule);
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+.wl-welcome .wl-topbar a,
+.wl-welcome .wl-topbar button,
+.wl-welcome .wl-topbar input,
+.wl-welcome .wl-topbar select,
+.wl-welcome .wl-topbar [role='button'] {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+.wl-welcome .wl-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  line-height: 1;
+  white-space: nowrap;
+}
+.wl-welcome .wl-mark-img,
+.wl-welcome .wl-mark-fallback {
+  display: block;
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+.wl-welcome .wl-mark-img {
+  object-fit: contain;
+}
+.wl-welcome .wl-mark-fallback svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.wl-welcome .wl-brand-name {
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.18em;
+  font-stretch: 125%;
+  font-variation-settings: 'wdth' 125;
+  color: var(--ink);
+}
+.wl-welcome .wl-brand-rule {
+  flex: none;
+  width: 1px;
+  height: 12px;
+  background: var(--rule-strong);
+}
+.wl-welcome .wl-brand-cn {
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: 0.22em;
+  color: var(--ink-2);
+}
+.wl-welcome .wl-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: 0.07em;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.wl-welcome .wl-meta .num {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+}
+.wl-welcome .wl-meta-sq {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  background: var(--signal);
+  border: 1px solid var(--ink);
+}
+.wl-welcome .wl-meta-sep {
+  font-size: 11px;
+  color: var(--rule-strong);
+}
+
+/* ── main grid ───────────────────────────────────────────── */
+.wl-welcome .wl-main {
+  flex: 1 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
+  align-items: stretch;
+  column-gap: clamp(28px, 3.6vw, 60px);
+  min-height: 0;
+  padding: clamp(16px, 2.6vh, 30px) var(--wl-pad) clamp(14px, 2.2vh, 24px);
+}
+.wl-welcome .wl-hero {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* ── eyebrow + wordmark ──────────────────────────────────── */
+.wl-welcome .wl-eyebrow {
+  margin: 0;
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  color: var(--ink-2);
+}
+.wl-welcome .wl-wordmark {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin: clamp(10px, 1.6vh, 18px) 0 0;
+  font-weight: 800;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+.wl-welcome .wl-wordmark-solid {
+  display: block;
+  padding-right: 0.04em;
+  font-size: var(--wl-wordmark);
+  font-weight: 800;
+  line-height: 0.82;
+  letter-spacing: -0.028em;
+  font-stretch: 125%;
+  font-variation-settings: 'wdth' 125;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.wl-welcome .wl-wordmark-row {
+  display: flex;
+  align-items: flex-end;
+  gap: clamp(14px, 1.8vw, 26px);
+  max-width: 100%;
+  min-width: 0;
+  margin-top: calc(var(--wl-wordmark) * 0.035);
+}
+.wl-welcome .wl-wordmark-hollow {
+  display: block;
+  flex: none;
+  font-size: calc(var(--wl-wordmark) * 0.52);
+  font-weight: 800;
+  line-height: 0.9;
+  letter-spacing: 0.02em;
+  color: transparent;
+  -webkit-text-stroke: 1.5px var(--ink);
+  paint-order: stroke fill;
+  white-space: nowrap;
+}
+.wl-welcome .wl-wordmark-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding-bottom: calc(var(--wl-wordmark) * 0.055);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.16em;
+  font-stretch: 125%;
+  font-variation-settings: 'wdth' 125;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.wl-welcome .wl-side-rule {
+  flex: none;
+  width: clamp(20px, 2.2vw, 34px);
+  height: 1px;
+  background: var(--ink);
+}
+.wl-welcome .wl-side-sq {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  background: var(--signal);
+  border: 1px solid var(--ink);
+}
+
+/* ── tagline + yellow marker ─────────────────────────────── */
+.wl-welcome .wl-tagline {
+  max-width: 36em;
+  margin: clamp(12px, 2vh, 20px) 0 0;
+  font-size: clamp(13.5px, 1.08vw, 15px);
+  font-weight: 500;
+  line-height: 1.7;
+  letter-spacing: 0.012em;
+  color: var(--ink-2);
+}
+.wl-welcome .wl-mark {
+  color: var(--ink);
+  font-weight: 650;
+  padding: 0.02em 0.08em;
+  margin: 0 -0.02em;
+  background-image: linear-gradient(var(--signal), var(--signal));
+  background-repeat: no-repeat;
+  background-position: 0 86%;
+  background-size: 100% 40%;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* ── actions ─────────────────────────────────────────────── */
+.wl-welcome .wl-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  margin-top: clamp(14px, 2.2vh, 24px);
+}
+.wl-welcome .wl-cta {
+  --cut: 10px;
+  position: relative;
+  min-height: 44px;
+  padding: 11px calc(18px + var(--cut)) 11px 16px;
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.2;
+  gap: 9px;
+}
+.wl-welcome .wl-cta svg {
+  flex: none;
+}
+.wl-welcome .wl-cta:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -4px;
+}
+.wl-welcome .wl-cta-primary:focus-visible {
+  outline-color: var(--signal);
+}
+[data-theme='dark'] .wl-welcome .wl-cta-primary:focus-visible {
+  outline-color: var(--paper);
+}
+/* Busy state: hatch over the primary action, never a spinner. */
+.wl-welcome .wl-cta.is-busy::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0 5px,
+    color-mix(in srgb, var(--paper) 26%, transparent) 5px 6.5px
+  );
+}
+.wl-welcome .wl-setlink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 2px;
+  padding: 7px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.03em;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+  text-decoration-color: var(--rule-strong);
+  cursor: pointer;
+  transition:
+    color 140ms linear,
+    text-decoration-color 140ms linear;
+}
+.wl-welcome .wl-setlink svg {
+  flex: none;
+}
+.wl-welcome .wl-setlink:hover:not(:disabled),
+.wl-welcome .wl-setlink:focus-visible {
+  color: var(--ink);
+  text-decoration-color: var(--ink);
+}
+.wl-welcome .wl-setlink:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+.wl-welcome .wl-busy {
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.04em;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.wl-welcome .wl-busy:empty {
+  display: none;
+}
+
+/* ── recent projects ─────────────────────────────────────── */
+.wl-welcome .wl-recent {
+  min-width: 0;
+  margin-top: clamp(16px, 2.6vh, 28px);
+}
+.wl-welcome .wl-recent-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 9px;
+}
+.wl-welcome .wl-recent-eyebrow {
+  margin: 0;
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  color: var(--ink-2);
+}
+.wl-welcome .wl-recent-note {
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  color: var(--ink-3);
+}
+.wl-welcome .wl-recent-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--rule);
+  max-height: 236px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.wl-welcome .wl-recent-list > li {
+  border-bottom: 1px solid var(--rule);
+}
+.wl-welcome .wl-recent-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 10px;
+  width: 100%;
+  height: 46px;
+  padding: 0 8px 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 160ms linear;
+}
+.wl-welcome .wl-recent-row::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--trace);
+  transform: scaleY(0);
+  transform-origin: top;
+  transition: transform 220ms var(--snap);
+}
+.wl-welcome .wl-recent-row > * {
+  transition: transform 260ms var(--snap);
+}
+.wl-welcome .wl-recent-row:hover:not(:disabled),
+.wl-welcome .wl-recent-row:focus-visible {
+  background-color: color-mix(in srgb, var(--ink) 5%, var(--paper));
+}
+.wl-welcome .wl-recent-row:hover:not(:disabled)::before,
+.wl-welcome .wl-recent-row:focus-visible::before {
+  transform: scaleY(1);
+}
+.wl-welcome .wl-recent-row:hover:not(:disabled) > *,
+.wl-welcome .wl-recent-row:focus-visible > * {
+  transform: translateX(6px);
+}
+.wl-welcome .wl-recent-row:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+.wl-welcome .wl-recent-row:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+.wl-welcome .wl-recent-no {
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+  color: var(--ink-3);
+}
+.wl-welcome .wl-recent-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.wl-welcome .wl-recent-name {
+  overflow: hidden;
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1.3;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wl-welcome .wl-recent-path {
+  overflow: hidden;
+  font-size: 10.5px;
+  line-height: 1.35;
+  letter-spacing: 0.015em;
+  color: var(--ink-3);
+  font-stretch: 112%;
+  font-variation-settings: 'wdth' 112;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wl-welcome .wl-recent-date {
+  padding-right: 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.03em;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.wl-welcome .wl-recent-row:hover:not(:disabled) .wl-recent-no,
+.wl-welcome .wl-recent-row:hover:not(:disabled) .wl-recent-date,
+.wl-welcome .wl-recent-row:focus-visible .wl-recent-no,
+.wl-welcome .wl-recent-row:focus-visible .wl-recent-date {
+  color: var(--ink);
+}
+.wl-welcome .wl-empty {
+  position: relative;
+  display: block;
+  margin: 0;
+  padding: 14px 16px 14px 34px;
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+  border-left: 3px solid var(--ink);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.75;
+  letter-spacing: 0.01em;
+}
+.wl-welcome .wl-empty::before {
+  content: '';
+  position: absolute;
+  left: 14px;
+  top: 20px;
+  width: 8px;
+  height: 8px;
+  background: var(--signal);
+  border: 1px solid var(--ink);
+}
+
+/* ── loom art column ─────────────────────────────────────── */
+.wl-welcome .wl-art {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.wl-welcome .wl-art-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 280px;
+  overflow: hidden;
+  border: 1px solid var(--ink);
+  background: var(--panel);
+  /* The weave illustration (and its CSS fallback) is drawn on warm paper in
+     fixed ink — keep that plate light in both themes, like a print mounted on
+     the dark desk. Re-pin the tokens locally so label and fallback follow. */
+  --paper: #f1efe7;
+  --paper-deep: #e9e6db;
+  --panel: #fbfaf5;
+  --panel-strong: #ffffff;
+  --ink: #161616;
+  --ink-2: #5e5c54;
+  --ink-3: #8b887c;
+  --rule: #d6d2c4;
+  --rule-strong: #b9b5a5;
+  --chip: #e5e1d3;
+  --signal: #ecff3a;
+  --signal-ink: #161616;
+}
+.wl-welcome .wl-art-img {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: clamp(6px, 1.2vw, 16px);
+  object-fit: contain;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms linear;
+}
+.wl-welcome .wl-art-img.is-loaded {
+  opacity: 1;
+}
+.wl-welcome .wl-loom {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  color: var(--ink);
+}
+.wl-welcome .wl-loom-grid line {
+  stroke: currentColor;
+  stroke-width: 1;
+  opacity: 0.13;
+}
+.wl-welcome .wl-loom-rings circle {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.1;
+  opacity: 0.5;
+}
+.wl-welcome .wl-loom-rings circle:nth-child(1) {
+  opacity: 0.28;
+}
+.wl-welcome .wl-loom-rings circle:nth-child(3) {
+  opacity: 0.75;
+}
+.wl-welcome .wl-loom-rings circle:nth-child(5) {
+  opacity: 0.9;
+}
+.wl-welcome .wl-loom-spokes line {
+  stroke: currentColor;
+  stroke-width: 1;
+  opacity: 0.2;
+}
+.wl-welcome .wl-loom-axis line {
+  stroke: currentColor;
+  stroke-width: 1;
+  opacity: 0.26;
+}
+.wl-welcome .wl-loom-ink {
+  fill: currentColor;
+}
+.wl-welcome .wl-loom-paper-bars rect {
+  fill: var(--paper);
+}
+.wl-welcome .wl-loom-paper-lines line {
+  stroke: var(--paper);
+  stroke-width: 1;
+  opacity: 0.55;
+}
+.wl-welcome .wl-loom-signal {
+  fill: var(--signal);
+  stroke: var(--signal-ink);
+  stroke-width: 1.2;
+}
+.wl-welcome .wl-loom-hatch line {
+  stroke: currentColor;
+  stroke-width: 1.2;
+  opacity: 0.3;
+}
+.wl-welcome .wl-loom-ring-solid {
+  fill: var(--signal);
+  stroke: var(--ink);
+  stroke-width: 1.2;
+}
+.wl-welcome .wl-art-label {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 9px 5px 7px;
+  border: 1px solid var(--rule);
+  background: var(--panel);
+  color: var(--ink-2);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.18em;
+  white-space: nowrap;
+}
+.wl-welcome .wl-art-label-sq {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  background: var(--signal);
+  border: 1px solid var(--ink);
+}
+.wl-welcome .wl-art-play {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--rule-strong);
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.14em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 140ms linear,
+    border-color 140ms linear,
+    color 140ms linear;
+}
+.wl-welcome .wl-art-play-time {
+  margin-left: 1px;
+  padding-left: 6px;
+  border-left: 1px solid var(--rule);
+  color: var(--ink-3);
+  font-size: 8px;
+  letter-spacing: 0.08em;
+  transition: color 140ms linear, border-color 140ms linear;
+}
+.wl-welcome .wl-art-play:hover {
+  background: var(--signal);
+  border-color: var(--ink);
+}
+.wl-welcome .wl-art-play:hover .wl-art-play-time {
+  border-left-color: var(--ink);
+  color: var(--ink);
+}
+.wl-welcome .wl-art-play:active {
+  transform: translateY(1px);
+}
+.wl-welcome .wl-art-play:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.wl-welcome .wl-art-foot {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
+  padding-top: 12px;
+}
+.wl-welcome .wl-art-eyebrow {
+  margin: 0 0 4px;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: var(--ink-2);
+}
+.wl-welcome .wl-art-foot-copy {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+  color: var(--ink-2);
+}
+.wl-welcome .wl-art-count {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  line-height: 0.8;
+}
+.wl-welcome .wl-art-count-no {
+  font-size: clamp(44px, 4.4vw, 64px);
+  font-weight: 800;
+  line-height: 0.78;
+  letter-spacing: -0.01em;
+  font-stretch: 125%;
+  font-variation-settings: 'wdth' 125;
+  color: transparent;
+  -webkit-text-stroke: 1.5px var(--ink);
+}
+.wl-welcome .wl-art-count-unit {
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  color: var(--ink-2);
+}
+
+/* ── workflow strip ──────────────────────────────────────── */
+.wl-welcome .wl-flow {
+  flex: none;
+  padding: 0 var(--wl-pad);
+  border-top: 1px solid var(--ink);
+}
+.wl-welcome .wl-flow-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wl-welcome .wl-flow-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+  padding: clamp(12px, 1.8vh, 18px) clamp(14px, 1.8vw, 28px);
+  border-left: 1px solid var(--rule);
+}
+.wl-welcome .wl-flow-item:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+.wl-welcome .wl-flow-item:last-child {
+  padding-right: 0;
+}
+.wl-welcome .wl-flow-no {
+  flex: none;
+  padding-top: 1px;
+  font-size: clamp(22px, 2vw, 28px);
+  font-weight: 800;
+  line-height: 0.95;
+  letter-spacing: -0.01em;
+  font-stretch: 125%;
+  font-variation-settings: 'wdth' 125;
+  color: var(--ink);
+}
+.wl-welcome .wl-flow-copy {
+  min-width: 0;
+}
+.wl-welcome .wl-flow-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.wl-welcome .wl-flow-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: 0.02em;
+  color: var(--ink);
+}
+.wl-welcome .wl-flow-en {
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: 0.16em;
+  color: var(--ink-3);
+  font-stretch: 125%;
+  font-variation-settings: 'wdth' 125;
+}
+.wl-welcome .wl-flow-desc {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.65;
+  letter-spacing: 0.01em;
+  color: var(--ink-2);
+}
+
+/* ── narrow fallback (below the 1280 target) ─────────────── */
+@media (max-width: 1040px) {
+  .wl-welcome .wl-main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wl-welcome .wl-art {
+    display: none;
+  }
+  .wl-welcome .wl-flow-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wl-welcome .wl-flow-item {
+    padding-right: 0;
+    padding-left: 0;
+    border-top: 1px solid var(--rule);
+    border-left: 0;
+  }
+  .wl-welcome .wl-flow-item:first-child {
+    border-top: 0;
+  }
+}

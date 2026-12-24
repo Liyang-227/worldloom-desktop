@@ -1,0 +1,19 @@
+* text=auto eol=lf
+
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.ttf binary
+*.exe binary
+*.dll binary
+*.asar binary
+*.zip binary
+
+# Keep generated application code and brand assets out of language statistics noise.
+out/** linguist-generated=true
+dist/** linguist-generated=true

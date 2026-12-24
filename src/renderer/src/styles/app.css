@@ -1,0 +1,1123 @@
+/* ==========================================================================
+   Worldloom shell — app frame, command bar, resizers, status rail, toasts
+   ========================================================================== */
+
+.wl-app {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--paper-deep);
+  color: var(--ink);
+}
+
+.wl-app.is-welcome {
+  display: block;
+}
+
+.wl-app button {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.wl-app ::selection {
+  background: var(--signal);
+  color: var(--signal-ink);
+}
+
+/* ---------------------------------- splash --------------------------------- */
+
+.wl-splash {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--command);
+  color: var(--command-fg);
+}
+
+.wl-splash::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(var(--command-rule) 1px, transparent 1px),
+    linear-gradient(90deg, var(--command-rule) 1px, transparent 1px);
+  background-size: 72px 72px;
+  opacity: 0.36;
+  mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.35) 56%, transparent 86%);
+  pointer-events: none;
+}
+
+.wl-splash::after {
+  content: '';
+  position: absolute;
+  top: -28vh;
+  right: -7vw;
+  width: 42vw;
+  height: 156vh;
+  transform: skewX(-18deg);
+  background:
+    linear-gradient(
+      180deg,
+      transparent 0%,
+      rgba(236, 255, 58, 0.10) 42%,
+      rgba(0, 255, 162, 0.05) 70%,
+      transparent 100%
+    );
+  border-left: 1px solid rgba(236, 255, 58, 0.3);
+  border-right: 1px solid rgba(236, 255, 58, 0.08);
+  pointer-events: none;
+}
+
+.wl-splash-frame {
+  position: relative;
+  z-index: 1;
+  width: min(760px, 84vw);
+  margin-left: clamp(28px, 9vw, 132px);
+  padding-bottom: 3vh;
+}
+
+.wl-splash-frame .ef-eyebrow {
+  color: var(--command-muted);
+  animation: wl-rise 0.55s var(--snap) both;
+}
+
+.wl-splash-frame .ef-eyebrow::before {
+  color: var(--signal);
+}
+
+.wl-splash-title {
+  display: flex;
+  align-items: flex-end;
+  gap: clamp(12px, 2vw, 26px);
+  margin-top: 22px;
+  animation: wl-rise 0.62s var(--snap) 0.05s both;
+}
+
+.wl-splash-title > span:first-child {
+  font-size: clamp(76px, 12vw, 148px);
+  font-weight: 800;
+  line-height: 0.86;
+  letter-spacing: -0.035em;
+  color: var(--command-fg);
+  font-variation-settings: 'wdth' 110;
+  font-stretch: 110%;
+}
+
+.wl-splash-en {
+  padding-bottom: clamp(9px, 1.5vw, 20px);
+  font-size: clamp(11px, 1.2vw, 15px);
+  font-weight: 700;
+  letter-spacing: 0.28em;
+  color: var(--signal);
+  font-variation-settings: 'wdth' 125;
+  font-stretch: 125%;
+}
+
+.wl-splash-copy {
+  margin: 22px 0 0;
+  color: var(--command-muted);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  animation: wl-rise 0.62s var(--snap) 0.1s both;
+}
+
+.wl-splash-track {
+  position: relative;
+  width: min(460px, 64vw);
+  height: 2px;
+  margin-top: 28px;
+  overflow: hidden;
+  background: var(--command-rule);
+  animation: wl-rise 0.62s var(--snap) 0.15s both;
+}
+
+.wl-splash-bar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 36%;
+  background: var(--signal);
+  box-shadow: 0 0 14px rgba(236, 255, 58, 0.55);
+}
+
+.wl-splash-corner {
+  position: absolute;
+  right: 32px;
+  bottom: 26px;
+  z-index: 1;
+  font-size: 9px;
+  letter-spacing: 0.22em;
+  color: var(--command-muted);
+  opacity: 0.7;
+}
+
+@keyframes wl-rise {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* --------------------------------- boot error ------------------------------ */
+
+.wl-boot-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 0 clamp(28px, 10vw, 140px);
+  background:
+    linear-gradient(90deg, transparent 0 39px, var(--rule) 39px 40px, transparent 40px) 0 0 / 100% 100%,
+    var(--paper);
+  color: var(--ink);
+}
+
+.wl-boot-error h1 {
+  margin: 12px 0 8px;
+  font-size: clamp(32px, 5vw, 54px);
+  line-height: 1.12;
+  letter-spacing: -0.025em;
+  font-weight: 750;
+}
+
+.wl-boot-error p {
+  max-width: 520px;
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.7;
+  user-select: text;
+}
+
+.wl-boot-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  margin-top: 24px;
+  padding: 0 18px;
+  border: 1px solid var(--ink);
+  border-radius: 0;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%);
+  transition:
+    background-color 140ms linear,
+    color 140ms linear,
+    transform 100ms linear;
+}
+
+.wl-boot-retry:hover {
+  background: var(--signal);
+  color: var(--signal-ink);
+}
+
+.wl-boot-retry:active {
+  transform: translateY(1px);
+}
+
+/* -------------------------------- command bar ------------------------------ */
+
+.wl-appbar {
+  position: relative;
+  z-index: 20;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  height: var(--bar-height);
+  /* The right 138px strip belongs to the frameless window controls. */
+  padding: 0 144px 0 10px;
+  background: var(--command);
+  color: var(--command-fg);
+  border-bottom: 1px solid var(--command-rule);
+  user-select: none;
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
+.wl-appbar::after {
+  content: '';
+  position: absolute;
+  left: 12px;
+  bottom: -1px;
+  width: 54px;
+  height: 2px;
+  background: linear-gradient(
+    90deg,
+    var(--tri-a) 0 18px,
+    var(--tri-b) 18px 36px,
+    var(--tri-c) 36px 54px,
+    transparent 54px
+  );
+  pointer-events: none;
+}
+
+.wl-appbar button {
+  border-radius: 0;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.wl-appbar button:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: -2px;
+}
+
+.wl-appbar-left {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.wl-appbar-center {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 0 8px;
+  overflow: hidden;
+  color: var(--command-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.015em;
+}
+
+.wl-appbar-center > svg {
+  flex: none;
+  opacity: 0.65;
+}
+
+.wl-appbar-center .wl-crumb {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wl-appbar-center .wl-crumb.is-idle {
+  font-family: var(--font-ui);
+  letter-spacing: 0.08em;
+  opacity: 0.5;
+}
+
+.wl-appbar-right {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+/* ----------------------------- window controls ----------------------------- */
+
+.wl-win-controls {
+  position: fixed;
+  top: 0;
+  right: 0;
+  /* Keep the window chrome reachable while a modal (settings, z-index 2000) is open. */
+  z-index: 2100;
+  display: flex;
+  height: 44px;
+  user-select: none;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.wl-win-btn {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--command-muted);
+  transition:
+    background-color 140ms var(--ease),
+    color 140ms var(--ease);
+}
+
+.wl-win-controls.is-paper .wl-win-btn {
+  color: var(--ink-2);
+}
+
+.wl-win-btn:hover {
+  background: var(--command-2);
+  color: var(--command-fg);
+}
+
+.wl-win-controls.is-paper .wl-win-btn:hover {
+  background: var(--chip);
+  color: var(--ink);
+}
+
+.wl-win-btn:active {
+  background: var(--command-rule);
+}
+
+.wl-win-controls.is-paper .wl-win-btn:active {
+  background: var(--chip-hover);
+}
+
+.wl-win-btn.is-close:hover,
+.wl-win-btn.is-close:active {
+  background: #c42b1c;
+  color: #ffffff;
+}
+
+.wl-win-btn:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: -2px;
+}
+
+.wl-appbar-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--command-muted);
+  transition:
+    background-color 150ms var(--ease),
+    border-color 150ms var(--ease),
+    color 150ms var(--ease),
+    transform 100ms linear;
+}
+
+.wl-appbar-icon:hover {
+  background: var(--command-2);
+  border-color: var(--command-rule);
+  color: var(--command-fg);
+}
+
+.wl-appbar-icon:active {
+  transform: translateY(1px);
+}
+
+.wl-appbar-icon[aria-pressed='true'] {
+  color: var(--command-fg);
+}
+
+.wl-appbar-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding-right: 2px;
+  white-space: nowrap;
+}
+
+.wl-appbar-mark {
+  display: block;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+  filter: drop-shadow(0 0 6px rgba(236, 255, 58, 0.14));
+}
+
+.wl-appbar-word {
+  font-size: 12px;
+  font-weight: 750;
+  line-height: 1;
+  letter-spacing: 0.16em;
+  color: var(--command-fg);
+  font-variation-settings: 'wdth' 118;
+  font-stretch: 118%;
+}
+
+.wl-appbar-cn {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  background: var(--signal);
+  color: var(--signal-ink);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.12em;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%);
+}
+
+.wl-appbar-divider {
+  flex: none;
+  width: 1px;
+  height: 17px;
+  margin: 0 1px;
+  background: var(--command-rule);
+}
+
+.wl-appbar-project {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 230px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--command-muted);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  transition:
+    background-color 150ms var(--ease),
+    border-color 150ms var(--ease),
+    color 150ms var(--ease);
+}
+
+.wl-appbar-project > svg:first-child {
+  flex: none;
+  color: var(--signal);
+  opacity: 0.9;
+}
+
+.wl-appbar-project > svg:last-child {
+  flex: none;
+  opacity: 0.55;
+}
+
+.wl-appbar-project .wl-appbar-project-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--command-fg);
+  font-weight: 600;
+  font-variation-settings: 'wdth' 106;
+  font-stretch: 106%;
+}
+
+.wl-appbar-project:hover:not(:disabled) {
+  background: var(--command-2);
+  border-color: var(--command-rule);
+  color: var(--command-fg);
+}
+
+.wl-appbar-project:disabled {
+  opacity: 0.55;
+}
+
+.wl-command-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 6px 0 9px;
+  border: 1px solid var(--command-rule);
+  background: var(--command-2);
+  color: var(--command-muted);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%);
+  transition:
+    background-color 150ms var(--ease),
+    border-color 150ms var(--ease),
+    color 150ms var(--ease);
+}
+
+.wl-command-trigger > svg {
+  flex: none;
+  color: var(--signal);
+  opacity: 0.9;
+}
+
+.wl-command-trigger kbd {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  margin-left: 5px;
+  padding: 0 5px;
+  border: 1px solid var(--command-rule);
+  background: var(--command);
+  color: var(--command-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 1;
+  letter-spacing: 0.03em;
+}
+
+.wl-command-trigger:hover {
+  border-color: #4b493d;
+  background: #23231f;
+  color: var(--command-fg);
+}
+
+.wl-command-trigger:hover kbd {
+  border-color: #4b493d;
+  color: var(--command-fg);
+}
+
+.wl-appbar-text-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--command-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  transition:
+    background-color 150ms var(--ease),
+    border-color 150ms var(--ease),
+    color 150ms var(--ease);
+}
+
+.wl-appbar-text-btn > svg {
+  flex: none;
+}
+
+.wl-appbar-text-btn:hover {
+  background: var(--command-2);
+  border-color: var(--command-rule);
+  color: var(--command-fg);
+}
+
+.wl-appbar-text-btn.is-on {
+  color: var(--command-fg);
+}
+
+.wl-appbar-text-btn.is-on > svg {
+  color: var(--signal);
+}
+
+.wl-appbar-text-btn.is-on::after {
+  content: '';
+  width: 4px;
+  height: 4px;
+  margin-left: 1px;
+  border-radius: 50%;
+  background: var(--signal);
+  box-shadow: 0 0 7px rgba(236, 255, 58, 0.85);
+}
+
+/* ----------------------------------- body ---------------------------------- */
+
+.wl-body {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--paper-deep);
+}
+
+.wl-side-pane {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--panel);
+}
+
+.wl-side-pane > * {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  height: 100%;
+}
+
+.wl-sidebar-pane {
+  border-right: 1px solid var(--rule);
+  animation: wl-pane-from-left 0.24s var(--snap) both;
+}
+
+.wl-agent-pane {
+  border-left: 1px solid var(--rule);
+  animation: wl-pane-from-right 0.24s var(--snap) both;
+}
+
+@keyframes wl-pane-from-left {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes wl-pane-from-right {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.wl-stage {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--paper);
+}
+
+.wl-stage > * {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+}
+
+/* --------------------------------- resizers -------------------------------- */
+
+.wl-resizer {
+  position: relative;
+  z-index: 8;
+  flex: none;
+  align-self: stretch;
+  width: 7px;
+  margin: 0 -3px;
+  background: transparent;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.wl-resizer::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 2px;
+  height: 28px;
+  transform: translate(-50%, -50%);
+  background: var(--rule-strong);
+  opacity: 0.6;
+  transition:
+    height 200ms var(--snap),
+    background-color 150ms linear,
+    opacity 150ms linear;
+}
+
+.wl-resizer:hover::before,
+.wl-resizer.is-dragging::before {
+  height: 46px;
+  background: var(--ink);
+  opacity: 1;
+}
+
+.wl-resizer.is-dragging::before {
+  height: 64px;
+  width: 3px;
+}
+
+.wl-resizer:focus-visible {
+  outline: 1px dashed var(--ink-2);
+  outline-offset: -2px;
+}
+
+body.is-resizing {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+body.is-resizing * {
+  cursor: col-resize !important;
+}
+
+/* -------------------------------- status rail ------------------------------ */
+
+.wl-statusbar {
+  position: relative;
+  z-index: 20;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  height: var(--status-height);
+  padding: 0 12px;
+  overflow: hidden;
+  background: var(--paper-deep);
+  border-top: 1px solid var(--rule-strong);
+  color: var(--ink-2);
+  font-size: 10px;
+  line-height: 1;
+  letter-spacing: 0.03em;
+  user-select: none;
+}
+
+.wl-statusbar::before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: 0;
+  width: 64px;
+  height: 1px;
+  background: var(--ink);
+}
+
+.wl-status-left,
+.wl-status-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.wl-status-left {
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.wl-status-right {
+  flex: 0 1 auto;
+  justify-content: flex-end;
+  overflow: hidden;
+}
+
+.wl-status-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  background: var(--ink-3);
+}
+
+.wl-status-dot.is-ok {
+  background: var(--ok);
+}
+
+.wl-status-dot.is-danger {
+  background: var(--danger);
+  box-shadow: 0 0 0 1px var(--danger);
+}
+
+.wl-status-dot.is-busy {
+  background: var(--signal);
+  box-shadow: 0 0 0 1px var(--ink);
+  animation: wl-status-pulse 1.15s steps(2, end) infinite;
+}
+
+.wl-status-dot.is-idle {
+  background: var(--ink-3);
+  opacity: 0.6;
+}
+
+@keyframes wl-status-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.wl-status-state {
+  flex: none;
+  color: var(--ink);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.wl-status-path {
+  min-width: 0;
+  max-width: 34vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-3);
+  font-size: 9.5px;
+  letter-spacing: 0;
+}
+
+.wl-status-sep {
+  flex: none;
+  width: 1px;
+  height: 11px;
+  background: var(--rule-strong);
+  opacity: 0.8;
+}
+
+.wl-status-metric {
+  flex: none;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.wl-num {
+  margin-left: 2px;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.wl-status-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 220px;
+}
+
+.wl-status-tag {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 15px;
+  padding: 0 4px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+
+.wl-status-model {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0;
+}
+
+.wl-status-ver {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 9px;
+}
+
+/* ---------------------------------- toasts --------------------------------- */
+
+.wl-toasts {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--status-height) + 14px);
+  z-index: 130;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: min(420px, calc(100vw - 32px));
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+/* Unsaved-manuscripts guard shown when the window is asked to close. */
+.wl-close-list {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.wl-close-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--rule);
+  background: var(--paper-deep);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.wl-close-list-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wl-close-list-tag {
+  flex: none;
+  padding: 1px 5px;
+  border: 1px solid var(--danger);
+  color: var(--danger);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+}
+
+.wl-toast {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  width: auto;
+  max-width: 100%;
+  padding: 9px 8px 9px 11px;
+  background: var(--command);
+  color: var(--command-fg);
+  border: 1px solid var(--command-rule);
+  border-left: 2px solid var(--signal);
+  box-shadow:
+    0 14px 34px rgba(0, 0, 0, 0.28),
+    0 2px 0 rgba(0, 0, 0, 0.22);
+  font-size: 11.5px;
+  line-height: 1.55;
+  pointer-events: auto;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%);
+}
+
+.wl-toast.is-info {
+  border-left-color: var(--signal);
+}
+
+.wl-toast.is-success {
+  border-left-color: #62ecb0;
+}
+
+.wl-toast.is-error {
+  border-left-color: #ff7468;
+}
+
+.wl-toast-icon {
+  display: inline-flex;
+  flex: none;
+  margin-top: 2px;
+  color: var(--signal);
+}
+
+.wl-toast.is-success .wl-toast-icon {
+  color: #62ecb0;
+}
+
+.wl-toast.is-error .wl-toast-icon {
+  color: #ff8a7a;
+}
+
+.wl-toast-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.wl-toast-close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--command-muted);
+  transition:
+    background-color 130ms linear,
+    color 130ms linear;
+}
+
+.wl-toast-close:hover {
+  background: var(--command-2);
+  color: var(--command-fg);
+}
+
+.wl-toast-close:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 0;
+}
+
+/* -------------------------------- responsive ------------------------------- */
+
+@media (max-width: 1220px) {
+  .wl-appbar-word {
+    display: none;
+  }
+
+  .wl-appbar-project {
+    max-width: 180px;
+  }
+}
+
+@media (max-width: 1080px) {
+  .wl-command-trigger kbd {
+    display: none;
+  }
+
+  .wl-command-trigger {
+    padding: 0 9px;
+  }
+
+  .wl-status-path {
+    max-width: 22vw;
+  }
+
+  .wl-status-agent {
+    max-width: 150px;
+  }
+}
+
+@media (max-width: 940px) {
+  .wl-appbar-center {
+    display: none;
+  }
+
+  .wl-command-trigger .wl-command-label {
+    display: none;
+  }
+
+  .wl-appbar-text-btn span {
+    display: none;
+  }
+
+  .wl-appbar-text-btn {
+    padding: 0 7px;
+  }
+
+  .wl-status-metric:first-of-type {
+    display: none;
+  }
+}
+
+@media (max-height: 560px) {
+  .wl-splash-frame {
+    padding-bottom: 0;
+  }
+
+  .wl-splash-title > span:first-child {
+    font-size: clamp(56px, 9vw, 96px);
+  }
+}

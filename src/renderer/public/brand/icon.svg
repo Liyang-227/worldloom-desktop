@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="wl-icon-title">
+  <title id="wl-icon-title">Worldloom 织界应用图标</title>
+  <path d="M0 0H256V208L208 256H0Z" fill="#161616"/>
+  <g fill="none" stroke="#ecff3a" stroke-linecap="butt" stroke-linejoin="miter">
+    <circle cx="128" cy="126" r="84" stroke-width="18"/>
+    <path d="M128 112 V42" stroke-width="18"/>
+    <path d="M68 64 L99 178 L128 112 L157 178 L188 64" stroke-width="23"/>
+  </g>
+</svg>

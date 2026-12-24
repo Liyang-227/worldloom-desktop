@@ -1,0 +1,33 @@
+node_modules/
+out/
+dist/
+release/
+.tmp/
+test-results/
+playwright-report/
+*.log
+.DS_Store
+
+*.tsbuildinfo
+
+# Local reference prototype (not part of the build or package)
+Worldloom-private/
+
+# Reference skill (non-commercial license; never redistribute here)
+docs/endfield-ui-skill/
+
+# Environment / editor / tooling artifacts
+.env
+.env.*
+!.env.example
+.vscode/
+.idea/
+*.iml
+coverage/
+blob-report/
+Thumbs.db
+Desktop.ini
+
+# MotionHarness scratch directories
+.motion/**/.tmp/
+.motion/**/.mh/

@@ -1,0 +1,100 @@
+@font-face {
+  font-family: 'Saira';
+  src: url('../assets/fonts/Saira.ttf') format('truetype');
+  font-weight: 100 900;
+  font-stretch: 50% 125%;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+
+  /* Worldloom variant: "Loom" — warm paper, acid yellow signal, standard cuts, loom-grid ground */
+  --paper: #f1efe7;
+  --paper-deep: #e9e6db;
+  --panel: #fbfaf5;
+  --panel-strong: #ffffff;
+  --ink: #161616;
+  --ink-2: #5e5c54;
+  --ink-3: #8b887c;
+  --rule: #d6d2c4;
+  --rule-strong: #b9b5a5;
+  --chip: #e5e1d3;
+  --chip-hover: #dcd7c5;
+  --signal: #ecff3a;
+  --signal-deep: #d9ec26;
+  --signal-ink: #161616;
+  --trace: #161616;
+  --danger: #b3261e;
+  --danger-soft: #f5e2de;
+  --ok: #2f5d3a;
+  --command: #111110;
+  --command-2: #1c1c1a;
+  --command-fg: #f2f0e7;
+  --command-muted: #9d9b91;
+  --command-rule: #2e2d29;
+  --scrim: rgba(17, 17, 16, 0.62);
+  --code-bg: #e9e6da;
+  --marker: rgba(236, 255, 58, 0.62);
+  --tri-a: #ff00f0;
+  --tri-b: #ecff3a;
+  --tri-c: #00ffa2;
+
+  --font-ui: 'Saira', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans SC',
+    sans-serif;
+  --font-read: 'Saira', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans SC', sans-serif;
+  --font-mono: 'Cascadia Code', 'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono',
+    monospace;
+
+  --cut: 8px;
+  --cut-small: 5px;
+  --cut-panel: 22px;
+  --bar-height: 44px;
+  --status-height: 28px;
+  --sidebar-width: 272px;
+  --agent-width: 408px;
+
+  --snap: cubic-bezier(0.16, 1, 0.3, 1);
+  --mech: cubic-bezier(0.7, 0, 0.2, 1);
+  --ease: cubic-bezier(0.2, 0.7, 0.1, 1);
+  --dur-press: 100ms;
+  --dur-row: 200ms;
+  --dur-wipe: 280ms;
+  --dur-enter: 360ms;
+  --dur-exit: 220ms;
+  --dur-sweep: 600ms;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --paper: #171715;
+  --paper-deep: #121210;
+  --panel: #1f1f1c;
+  --panel-strong: #262622;
+  --ink: #f0eee5;
+  --ink-2: #aaa79b;
+  --ink-3: #7d7a70;
+  --rule: #35342e;
+  --rule-strong: #4b493f;
+  --chip: #2a2924;
+  --chip-hover: #34332c;
+  --signal: #ecff3a;
+  --signal-deep: #d9ec26;
+  --signal-ink: #161616;
+  --trace: #ecff3a;
+  --danger: #ff8a7a;
+  --danger-soft: #3a2420;
+  --ok: #a7d7af;
+  --command: #0d0d0c;
+  --command-2: #191918;
+  --command-fg: #f0eee5;
+  --command-muted: #8c8a80;
+  --command-rule: #2a2925;
+  --scrim: rgba(0, 0, 0, 0.72);
+  --code-bg: #26251f;
+  --marker: rgba(236, 255, 58, 0.28);
+  --tri-a: #ff00f0;
+  --tri-b: #ecff3a;
+  --tri-c: #00ffa2;
+}

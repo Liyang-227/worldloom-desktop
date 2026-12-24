@@ -1,0 +1,42 @@
+appId: com.worldloom.desktop
+productName: Worldloom
+copyright: Copyright © 2026 Worldloom
+directories:
+  output: dist
+  buildResources: build
+files:
+  - out/**/*
+  - package.json
+  - resources/icon.png
+asar: true
+extraResources:
+  - from: resources/icon.png
+    to: icon.png
+  - from: LICENSE
+    to: licenses/LICENSE.txt
+  - from: THIRD_PARTY_NOTICES.md
+    to: licenses/THIRD_PARTY_NOTICES.md
+  - from: THIRD_PARTY_LICENSES.txt
+    to: licenses/THIRD_PARTY_LICENSES.txt
+  - from: src/renderer/src/assets/fonts/Saira-OFL.txt
+    to: licenses/Saira-OFL.txt
+win:
+  icon: build/icon.ico
+  executableName: Worldloom
+  target:
+    - target: nsis
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Worldloom 织界
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  artifactName: Worldloom-${version}-Setup.${ext}
+  deleteAppDataOnUninstall: false
+
+electronDist: node_modules/electron/dist

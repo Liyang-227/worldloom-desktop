@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="wl-mark-title wl-mark-desc">
+  <title id="wl-mark-title">Worldloom 织界标志</title>
+  <desc id="wl-mark-desc">墨色切角底块上的酸黄环形世界圈与 W 形经线：世界环 + 织机经线 + W 的融合符号。</desc>
+  <path d="M0 0H256V208L208 256H0Z" fill="#161616"/>
+  <g fill="none" stroke="#ecff3a" stroke-linecap="butt" stroke-linejoin="miter">
+    <circle cx="128" cy="126" r="84" stroke-width="17"/>
+    <path d="M128 112 V42" stroke-width="17"/>
+    <path d="M68 64 L99 178 L128 112 L157 178 L188 64" stroke-width="22"/>
+  </g>
+</svg>

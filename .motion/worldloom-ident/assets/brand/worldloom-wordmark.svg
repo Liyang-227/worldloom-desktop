@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 168" width="980" height="168" role="img" aria-labelledby="wl-wordmark-title">
+  <title id="wl-wordmark-title">Worldloom 织界字标</title>
+  <desc id="wl-wordmark-desc">标志 + 宽体大写 WORLDLOOM + 中文 织界。文字使用 Saira（字宽 125%、字重 800）与中文黑体；欢迎页请以 HTML 字体渲染字标，本 SVG 作为静态占位与导出用。</desc>
+  <g transform="translate(4 10) scale(0.56)">
+    <path d="M0 0H256V208L208 256H0Z" fill="#161616"/>
+    <g fill="none" stroke="#ecff3a" stroke-linecap="butt" stroke-linejoin="miter">
+    <circle cx="128" cy="126" r="84" stroke-width="17"/>
+    <path d="M128 112 V42" stroke-width="17"/>
+    <path d="M68 64 L99 178 L128 112 L157 178 L188 64" stroke-width="22"/>
+  </g>
+  </g>
+  <text x="176" y="96" font-family="'Saira','Microsoft YaHei','PingFang SC','Noto Sans SC',sans-serif" font-size="106" font-weight="800" font-stretch="125%" letter-spacing="2.4" textLength="770" lengthAdjust="spacingAndGlyphs" fill="#161616">WORLDLOOM</text>
+  <text x="180" y="150" font-family="'Microsoft YaHei','PingFang SC','Noto Sans SC','Saira',sans-serif" font-size="42" font-weight="700" letter-spacing="10" fill="#161616">织界</text>
+  <rect x="308" y="140" width="552" height="3" fill="#161616"/>
+  <rect x="868" y="140" width="62" height="3" fill="#ecff3a"/>
+</svg>

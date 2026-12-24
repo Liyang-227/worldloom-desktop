@@ -1,0 +1,129 @@
+.modal-scrim {
+  position: fixed;
+  inset: 0;
+  /* Above the settings dialog (2000) so prompts triggered while settings are
+     open — including the unsaved-changes guard — are always reachable. */
+  z-index: 2200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+  background: var(--scrim);
+  animation: wl-scrim-in 180ms var(--ease) both;
+}
+
+.modal-panel {
+  position: relative;
+  width: 100%;
+  max-height: calc(100vh - 56px);
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--ink);
+  color: var(--ink);
+  animation: wl-modal-in 280ms var(--mech) both;
+  outline: none;
+}
+
+.modal-tri {
+  flex: none;
+  height: 3px;
+}
+
+.modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 18px 20px 12px;
+  flex: none;
+}
+
+.modal-head-text {
+  min-width: 0;
+}
+
+.modal-head h2 {
+  margin: 4px 0 0;
+  font-size: 21px;
+  line-height: 1.35;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  overflow-wrap: anywhere;
+}
+
+.modal-close {
+  flex: none;
+  margin: -3px -5px 0 0;
+}
+
+.modal-body {
+  padding: 0 20px 18px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.modal-desc {
+  margin: 0 0 14px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.8;
+  user-select: text;
+}
+
+.modal-desc strong {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.modal-desc code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  background: var(--code-bg);
+  padding: 1px 4px;
+  color: var(--ink);
+}
+
+.modal-hint {
+  margin: 7px 0 0;
+  font-size: 11px;
+  line-height: 1.65;
+  color: var(--ink-3);
+}
+
+.modal-error {
+  margin-top: 12px;
+}
+
+.modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 9px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--rule);
+  background: var(--paper-deep);
+  flex: none;
+}
+
+@keyframes wl-scrim-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes wl-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+    clip-path: inset(0 0 24% 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    clip-path: inset(0 0 0 0);
+  }
+}

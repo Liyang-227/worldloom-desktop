@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="wl-mark-light-title wl-mark-light-desc">
+  <title id="wl-mark-light-title">Worldloom 织界标志（浅底墨色版）</title>
+  <desc id="wl-mark-light-desc">暖纸浅底切角方块上的墨色世界环与 W 形经线符号。</desc>
+  <path d="M2 2H254V208L208 254H2Z" fill="#fbfaf5" stroke="#161616" stroke-width="3"/>
+  <g fill="none" stroke="#161616" stroke-linecap="butt" stroke-linejoin="miter">
+    <circle cx="128" cy="126" r="84" stroke-width="17"/>
+    <path d="M128 112 V42" stroke-width="17"/>
+    <path d="M68 64 L99 178 L128 112 L157 178 L188 64" stroke-width="22"/>
+  </g>
+</svg>

@@ -1,0 +1,279 @@
+/* -------------------------------------------------------------------------- */
+/*  Brand ident player — cinematic overlay for the MotionHarness export.      */
+/*  Mounted on <body> via portal, so tokens are pinned locally to stay       */
+/*  consistent no matter which theme is active beneath.                       */
+/* -------------------------------------------------------------------------- */
+
+.wl-ident {
+  --ident-paper: #f1efe7;
+  --ident-ink: #161616;
+  --ident-signal: #ecff3a;
+  --ident-line: rgba(241, 239, 231, 0.24);
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: grid;
+  place-items: center;
+  padding: clamp(18px, 4vh, 44px) clamp(16px, 4vw, 48px);
+  color: var(--ident-paper);
+  background:
+    radial-gradient(120% 95% at 50% 0%, #1b1b17 0%, #0c0c0b 60%, #050505 100%);
+  isolation: isolate;
+  cursor: default;
+  user-select: none;
+}
+
+/* Blueprint grid fading toward the centre, like the Endfield HUD backplates. */
+.wl-ident::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0.16;
+  background-image:
+    linear-gradient(rgba(241, 239, 231, 0.7) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(241, 239, 231, 0.7) 1px, transparent 1px);
+  background-size: 92px 92px;
+  -webkit-mask-image: radial-gradient(ellipse at center, transparent 26%, #000 88%);
+  mask-image: radial-gradient(ellipse at center, transparent 26%, #000 88%);
+}
+
+.wl-ident-frame {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(1280px, 92vw, calc((100vh - 156px) * 16 / 9));
+  min-width: 0;
+}
+
+.wl-ident-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
+}
+
+.wl-ident-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.18em;
+  color: rgba(241, 239, 231, 0.86);
+  white-space: nowrap;
+}
+
+.wl-ident-tag i {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  background: var(--ident-signal);
+  border: 1px solid #0b0b0a;
+  box-shadow: 0 0 0 1px rgba(236, 255, 58, 0.35);
+}
+
+.wl-ident-meta {
+  font-size: 9px;
+  line-height: 1;
+  letter-spacing: 0.16em;
+  color: rgba(241, 239, 231, 0.46);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wl-ident-stage {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  width: 100%;
+  overflow: hidden;
+  background: var(--ident-paper);
+  border: 1px solid rgba(241, 239, 231, 0.34);
+  box-shadow:
+    0 36px 90px rgba(0, 0, 0, 0.62),
+    0 2px 0 rgba(236, 255, 58, 0.4);
+}
+
+.wl-ident-img,
+.wl-ident-gif {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.wl-ident-gif {
+  z-index: 1;
+}
+
+/* Fine print-like scan texture over the animation; keeps the clip inside the brand world. */
+.wl-ident-stage::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(22, 22, 22, 0.045) 0,
+    rgba(22, 22, 22, 0.045) 1px,
+    transparent 1px,
+    transparent 4px
+  );
+  mix-blend-mode: multiply;
+  opacity: 0.55;
+}
+
+.wl-ident-tick {
+  position: absolute;
+  z-index: 4;
+  width: 22px;
+  height: 22px;
+  border: 0 solid var(--ident-signal);
+  pointer-events: none;
+  filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.6));
+}
+.wl-ident-tick.is-tl {
+  top: 12px;
+  left: 12px;
+  border-top-width: 2px;
+  border-left-width: 2px;
+}
+.wl-ident-tick.is-tr {
+  top: 12px;
+  right: 12px;
+  border-top-width: 2px;
+  border-right-width: 2px;
+}
+.wl-ident-tick.is-bl {
+  bottom: 16px;
+  left: 12px;
+  border-bottom-width: 2px;
+  border-left-width: 2px;
+}
+.wl-ident-tick.is-br {
+  right: 12px;
+  bottom: 16px;
+  border-right-width: 2px;
+  border-bottom-width: 2px;
+}
+
+.wl-ident-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
+  height: 4px;
+  background: rgba(22, 22, 22, 0.16);
+}
+
+.wl-ident-progress i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--ident-signal);
+  transform-origin: left center;
+  box-shadow:
+    inset -1px 0 0 var(--ident-ink),
+    inset 0 0 0 1px rgba(22, 22, 22, 0.5);
+}
+
+.wl-ident-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  min-height: 34px;
+}
+
+.wl-ident-caption {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  letter-spacing: 0.12em;
+  color: rgba(241, 239, 231, 0.56);
+}
+
+.wl-ident-caption span {
+  margin: 0 4px;
+  color: var(--ident-signal);
+}
+
+.wl-ident-skip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 13px;
+  border: 1px solid rgba(241, 239, 231, 0.4);
+  background: transparent;
+  color: var(--ident-paper);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.12em;
+  cursor: pointer;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%);
+  transition:
+    background-color 150ms linear,
+    color 150ms linear,
+    border-color 150ms linear;
+}
+
+.wl-ident-skip kbd {
+  padding: 2px 5px;
+  border: 1px solid currentColor;
+  font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-size: 9px;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  opacity: 0.78;
+}
+
+.wl-ident-skip:hover {
+  background: var(--ident-signal);
+  border-color: var(--ident-signal);
+  color: var(--ident-ink);
+}
+
+.wl-ident-skip:active {
+  transform: translateY(1px);
+}
+
+.wl-ident-skip:focus-visible {
+  outline: 2px solid var(--ident-signal);
+  outline-offset: 3px;
+}
+
+@media (max-height: 640px) {
+  .wl-ident-frame {
+    gap: 8px;
+    width: min(1280px, 92vw, calc((100vh - 116px) * 16 / 9));
+  }
+  .wl-ident-meta {
+    display: none;
+  }
+  .wl-ident-foot {
+    min-height: 28px;
+  }
+}
+
+@media (max-width: 720px) {
+  .wl-ident-caption {
+    display: none;
+  }
+  .wl-ident-foot {
+    justify-content: flex-end;
+  }
+}

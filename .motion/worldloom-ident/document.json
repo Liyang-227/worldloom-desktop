@@ -1,0 +1,13 @@
+{
+  "version": 2,
+  "projectType": "standard",
+  "revision": 0,
+  "settings": {
+    "width": 1600,
+    "height": 900,
+    "duration": 5,
+    "fps": 30
+  },
+  "audio": [],
+  "title": "worldloom-ident"
+}
