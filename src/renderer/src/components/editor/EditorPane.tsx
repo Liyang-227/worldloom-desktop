@@ -27,6 +27,7 @@ import {
 } from '../../lib/editor/codemirror'
 import { formatKeymap, getHeadingLevel, runFormatCommand, type FormatCommand } from '../../lib/editor/format'
 import { fileNameOf } from '../../lib/editor/path'
+import type { EditorContextSnapshot } from '@shared/types'
 import type { EditorPaneProps, EditorTab, EditorViewMode } from './types'
 import './editor.css'
 
@@ -58,7 +59,8 @@ export function EditorPane({
   onSave,
   onClose,
   onActivate,
-  onResolveConflict
+  onResolveConflict,
+  onContextChange
 }: EditorPaneProps) {
   const [mode, setMode] = useState<EditorViewMode>('edit')
   const [recentSide, setRecentSide] = useState<'edit' | 'preview'>('edit')
@@ -88,6 +90,10 @@ export function EditorPane({
   onCloseRef.current = onClose
   const onResolveConflictRef = useRef(onResolveConflict)
   onResolveConflictRef.current = onResolveConflict
+  const onContextChangeRef = useRef(onContextChange)
+  onContextChangeRef.current = onContextChange
+  /** 上一次已上报的上下文快照（序列化后），相同则不再打扰上层 */
+  const lastContextKeyRef = useRef<string | null>(null)
 
   // ---- 编辑器实例与缓存 ----
   const hostRef = useRef<HTMLDivElement | null>(null)
@@ -179,7 +185,56 @@ export function EditorPane({
     }
     if (activePathRef.current === path && (update.docChanged || update.selectionSet)) {
       syncHeading(update.state)
+      emitContext(update.state)
     }
+  }
+
+  // ---- 上下文快照：当前稿件 / 脏标记 / 选区原文 / 光标行列 / 打开列表 ----
+  const emitContext = (stateOverride?: EditorState | null): void => {
+    const callback = onContextChangeRef.current
+    if (!callback) {
+      lastContextKeyRef.current = null
+      return
+    }
+    const path = activePathPropRef.current
+    const list = tabsRef.current
+    const openPaths = list.map((tab) => tab.path)
+    let snapshot: EditorContextSnapshot
+    if (!path) {
+      snapshot = { activePath: null, dirty: false, selectionText: '', cursorLine: 1, cursorColumn: 1, openPaths }
+    } else {
+      const tab = list.find((item) => item.path === path) ?? null
+      const dirty = !!tab?.dirty
+      let state: EditorState | null = null
+      if (tab && !tab.loading) {
+        const view = viewRef.current
+        const viewIsCurrent = !!view && activePathRef.current === path
+        const candidate = stateOverride ?? (viewIsCurrent ? view.state : null) ?? statesRef.current.get(path) ?? null
+        // 只采用确实属于这份稿件的状态；视图里若是别的标签，以缓存为准
+        if (candidate && (stateOverride === candidate || pathByStateRef.current.get(candidate) === path)) {
+          state = candidate
+        }
+      }
+      if (state) {
+        const selection = state.selection.main
+        const head = Math.min(state.doc.length, Math.max(0, selection.head))
+        const line = state.doc.lineAt(head)
+        snapshot = {
+          activePath: path,
+          dirty,
+          selectionText: selection.empty ? '' : state.sliceDoc(selection.from, selection.to),
+          cursorLine: line.number,
+          cursorColumn: head - line.from + 1,
+          openPaths
+        }
+      } else {
+        snapshot = { activePath: path, dirty, selectionText: '', cursorLine: 1, cursorColumn: 1, openPaths }
+      }
+    }
+    const key = JSON.stringify(snapshot)
+    if (lastContextKeyRef.current === key) return
+    lastContextKeyRef.current = key
+    callback(snapshot)
   }
 
   const createState = (path: string, content: string): EditorState => {
@@ -385,6 +440,18 @@ export function EditorPane({
     syncViewWithTab(path, tab, view)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activePath, activeContent, activeReady])
+
+  // ---- 上下文上报：切换稿件、打开/关闭标签、脏标记变化（保存/外部改动）时重新计算 ----
+  useEffect(() => {
+    emitContext()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activePath, tabs])
+
+  // 上层开始（或重新）订阅上下文时，立即补发一次当前快照
+  useEffect(() => {
+    emitContext()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onContextChange])
 
   // ---- 主题切换：用 Compartment 重配 darkTheme ----
   useEffect(() => {

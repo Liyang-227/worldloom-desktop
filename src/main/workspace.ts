@@ -601,6 +601,67 @@ export class WorkspaceService {
     return { path: newRel, tree: await this.buildTree(rootReal, '', 0) }
   }
 
+  /* ---------------------------------- move --------------------------------- */
+
+  /**
+   * Move a file or folder into another workspace folder. `targetDirInput` uses
+   * the same workspace-relative form as every other path; `''` (or `.`) means
+   * the workspace root. Invalid or unsafe moves throw a WorkspaceError.
+   */
+  async moveEntry(root: string, relInput: string, targetDirInput: string): Promise<{ path: string; tree: TreeNode[] }> {
+    const rootReal = await this.requireRoot(root)
+    const rel = this.requireRelPath(relInput)
+    const src = await this.resolveExisting(rootReal, rel)
+    if (typeof targetDirInput !== 'string') throw new WorkspaceError('目标文件夹必须是文本。', 'INVALID_INPUT')
+    if (targetDirInput.includes('\u0000')) throw new WorkspaceError('目标文件夹路径无效。', 'INVALID_PATH')
+
+    const parentRel = dirname(rel)
+    const entryName = basename(rel)
+    const cleanTarget = targetDirInput.trim().replace(/\\/g, '/').replace(/\/+$/, '')
+    let targetDirRel = ''
+    if (cleanTarget !== '' && cleanTarget !== '.') {
+      targetDirRel = this.requireRelPath(cleanTarget, '目标文件夹')
+    }
+    const sameDirLexically = targetDirRel === parentRel
+
+    if (src.stat.isDirectory()) {
+      const fold = (value: string): string => (process.platform === 'win32' ? value.toLowerCase() : value)
+      const relNorm = fold(rel)
+      const targetNorm = fold(targetDirRel)
+      if (targetNorm === relNorm || targetNorm.startsWith(`${relNorm}/`)) {
+        throw new WorkspaceError('不能把文件夹移动到它自身或它的子文件夹中。', 'INVALID_INPUT')
+      }
+    }
+
+    const targetDirReal =
+      targetDirRel === '' ? rootReal : await this.resolveExistingDir(rootReal, targetDirRel, '目标文件夹')
+    const srcParentReal = path.dirname(src.real)
+    const foldPath = (value: string): string => (process.platform === 'win32' ? value.toLowerCase() : value)
+    if (sameDirLexically || foldPath(targetDirReal) === foldPath(srcParentReal)) {
+      return { path: rel, tree: await this.buildTree(rootReal, '', 0) }
+    }
+
+    const destRel = targetDirRel ? `${targetDirRel}/${entryName}` : entryName
+    const destAbs = path.join(targetDirReal, entryName)
+    this.assertInside(rootReal, destAbs, destRel, true)
+
+    let exists = false
+    try {
+      await fs.lstat(destAbs)
+      exists = true
+    } catch (err) {
+      if (!isNotFound(err)) throw this.ioError(err, `无法访问目标位置：${destRel}`)
+    }
+    if (exists) throw new WorkspaceError(`目标位置已存在同名项目：${destRel}`, 'ALREADY_EXISTS')
+
+    try {
+      await fs.rename(src.real, destAbs)
+    } catch (err) {
+      throw this.ioError(err, `移动失败：${rel}`)
+    }
+    return { path: destRel, tree: await this.buildTree(rootReal, '', 0) }
+  }
+
   /* --------------------------------- remove -------------------------------- */
 
   async removeEntry(root: string, relInput: string): Promise<{ tree: TreeNode[] }> {

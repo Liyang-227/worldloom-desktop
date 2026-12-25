@@ -445,6 +445,7 @@
 }
 
 .side-foot {
+  position: relative;
   flex: none;
   display: flex;
   flex-wrap: wrap;
@@ -553,6 +554,370 @@
   }
   to {
     opacity: 1;
+    transform: none;
+  }
+}
+
+/* ==========================================================================
+   v0.3 — 文件树工具（排序 / 展开全部 / 折叠全部）
+   ========================================================================== */
+
+.side-view-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 12px 9px;
+}
+
+.side-sort {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--rule);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 140ms linear,
+    border-color 140ms linear,
+    color 140ms linear;
+}
+
+.side-sort:hover {
+  background: var(--signal);
+  border-color: var(--ink);
+  color: var(--signal-ink);
+}
+
+.side-sort:active {
+  transform: translateY(1px);
+}
+
+.side-sort svg {
+  flex: none;
+  color: var(--ink-3);
+}
+
+.side-sort:hover svg {
+  color: inherit;
+}
+
+.side-sort-label {
+  color: var(--ink-3);
+}
+
+.side-sort-value {
+  margin-left: auto;
+  padding-left: 7px;
+  border-left: 1px solid var(--rule);
+  color: var(--ink);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.side-sort:hover .side-sort-label {
+  color: inherit;
+  opacity: 0.72;
+}
+
+.side-sort:hover .side-sort-value {
+  color: inherit;
+  border-left-color: color-mix(in srgb, var(--signal-ink) 28%, transparent);
+}
+
+/* 视图工具按钮比「新建文件夹」安静：只有细边线，28px 触控目标 */
+.side-view-tools .side-view-icon {
+  width: 28px;
+  height: 28px;
+  border-color: var(--rule);
+}
+
+.side-view-tools .side-view-icon:hover:not(:disabled) {
+  border-color: var(--ink);
+}
+
+.side-view-tools .side-view-icon:disabled {
+  opacity: 0.35;
+}
+
+/* ==========================================================================
+   v0.3 — 拖拽移动
+   ========================================================================== */
+
+.tree-row.is-dragging {
+  opacity: 0.4;
+}
+
+.tree-row.is-dragging .tree-more {
+  opacity: 0;
+}
+
+.tree-row.is-drop-target,
+.tree-row.is-drop-target:hover {
+  background: var(--signal);
+  color: var(--signal-ink);
+  border-left-color: var(--ink);
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+
+.tree-row.is-drop-target .tree-main,
+.tree-row.is-drop-target .tree-icon,
+.tree-row.is-drop-target .tree-chevron {
+  color: var(--signal-ink);
+}
+
+.tree-row.is-drop-target .tree-dirty {
+  background: var(--ink);
+}
+
+.tree-row.is-drop-target .tree-more {
+  color: var(--signal-ink);
+  opacity: 1;
+}
+
+.tree-root-drop {
+  /* 覆盖在页脚之上：不参与文档流，拖拽开始/结束时文件树里的条目不会被顶动，滚动位置也不会被挤掉 */
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border: 0;
+  border-top: 1px solid var(--ink);
+  background: var(--panel-strong);
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  line-height: 1.4;
+  text-align: center;
+  animation: wl-drop-hint-in 140ms var(--ease) both;
+}
+
+.tree-root-drop svg {
+  flex: none;
+}
+
+.tree-root-drop.is-drop-target {
+  border-top-color: var(--ink);
+  outline: 2px solid var(--ink);
+  outline-offset: -3px;
+  background: var(--signal);
+  color: var(--signal-ink);
+}
+
+.tree-root-drop.is-disabled {
+  opacity: 0.55;
+}
+
+@keyframes wl-drop-hint-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 拖拽进行中：文件树的空白区域同样是根目录的落点，用一圈细虚线提示 */
+.sidebar.is-dragging-item .tree-scroll {
+  outline: 1px dashed var(--rule-strong);
+  outline-offset: -4px;
+}
+
+/* ==========================================================================
+   v0.3 — 搜索结果分页
+   ========================================================================== */
+
+.result-more {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 2px 14px 14px;
+  flex: none;
+}
+
+.btn.result-more-btn {
+  width: 100%;
+  min-height: 30px;
+  height: 30px;
+  padding: 0 14px;
+  border-color: var(--ink);
+  background-color: var(--panel-strong);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.btn.result-more-btn:hover:not(:disabled),
+.btn.result-more-btn:active:not(:disabled) {
+  color: var(--signal-ink);
+}
+
+.result-more-hint {
+  text-align: center;
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  color: var(--ink-3);
+}
+
+/* ==========================================================================
+   v0.3 — 「移动到…」对话框
+   ========================================================================== */
+
+.move-current {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-bottom: 9px;
+}
+
+.move-current-path {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.move-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 252px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--rule);
+  background: var(--paper);
+}
+
+.move-option {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  padding: 5px 10px;
+  border-left: 2px solid transparent;
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition:
+    background-color 120ms linear,
+    border-color 120ms linear;
+}
+
+.move-option:hover {
+  background: var(--chip);
+}
+
+.move-option.is-checked {
+  background: color-mix(in srgb, var(--signal) 34%, transparent);
+  border-left-color: var(--ink);
+}
+
+.move-option.is-disabled {
+  color: var(--ink-3);
+  cursor: not-allowed;
+}
+
+.move-option.is-disabled:hover {
+  background: transparent;
+}
+
+.move-option input[type='radio'] {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--ink);
+  cursor: inherit;
+}
+
+.move-option-icon {
+  flex: none;
+  display: inline-flex;
+  justify-content: center;
+  width: 15px;
+  color: var(--ink-3);
+}
+
+.move-option.is-checked .move-option-icon {
+  color: var(--ink);
+}
+
+.move-option-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.move-option-tag {
+  flex: none;
+  padding: 1px 5px;
+  border: 1px solid var(--rule-strong);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.move-hint {
+  margin: 10px 0 0;
+  font-size: 11px;
+  line-height: 1.65;
+  color: var(--ink-3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .side-sort,
+  .side-new,
+  .side-tool-icon,
+  .side-view-icon,
+  .tree-more,
+  .tree-row,
+  .result-row,
+  .result-more-btn,
+  .tree-root-drop,
+  .move-option,
+  .move-option input,
+  .side-menu,
+  .side-foot-reset,
+  .side-search-clear {
+    transition: none !important;
+    animation: none !important;
+  }
+
+  .btn.result-more-btn {
+    background-image: none;
+  }
+
+  .btn.result-more-btn:hover:not(:disabled) {
+    background-color: var(--signal);
+  }
+
+  .side-sort:active {
     transform: none;
   }
 }

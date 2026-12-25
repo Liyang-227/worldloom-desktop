@@ -22,6 +22,8 @@ import {
   AgentService,
   applyToolCallDeltas,
   buildSystemPrompt,
+  formatEditorContextBlock,
+  matchesFindPattern,
   parseSseChunk,
   streamOpenAIChat,
   type StreamedToolCall,
@@ -661,11 +663,12 @@ describe('SettingsStore', () => {
     const store = new SettingsStore({ dataDir })
     expect(store.getSettings()).toEqual({
       theme: 'system',
-      agent: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat', temperature: 0.7, hasApiKey: false }
+      agent: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', temperature: 0.7, hasApiKey: false },
+      onboarding: { dismissed: false, workspace: false, write: false, model: false, chat: false, review: false }
     })
     expect(store.getAgentConfig()).toEqual({
       baseUrl: 'https://api.deepseek.com',
-      model: 'deepseek-chat',
+      model: 'deepseek-flash',
       temperature: 0.7,
       apiKey: null
     })
@@ -786,7 +789,7 @@ describe('SettingsStore', () => {
     fs.writeFileSync(path.join(dataDir, 'settings.json'), '{ this is not json', 'utf8')
     const store = new SettingsStore({ dataDir })
     expect(store.getSettings().theme).toBe('system')
-    expect(store.getSettings().agent.model).toBe('deepseek-chat')
+    expect(store.getSettings().agent.model).toBe('deepseek-flash')
     // and it can still be written again
     expect(store.applyPatch({ theme: 'dark' }).theme).toBe('dark')
   })
@@ -1376,14 +1379,17 @@ describe('AgentService.chat', () => {
     for (const req of requests) {
       expect(req.url).toBe('https://api.deepseek.com/v1/chat/completions')
       expect(req.headers.authorization).toBe('Bearer sk-test-key')
-      expect(req.body.model).toBe('deepseek-chat')
+      expect(req.body.model).toBe('deepseek-flash')
       expect(req.body.stream).toBe(true)
       expect(req.body.temperature).toBe(0.7)
       expect(req.body.tools.map((t: { function: { name: string } }) => t.function.name)).toEqual([
         'list_files',
         'read_file',
         'search_project',
-        'propose_file'
+        'find_files',
+        'get_editor_context',
+        'propose_file',
+        'propose_edit'
       ])
     }
 
@@ -1468,37 +1474,35 @@ describe('AgentService.chat', () => {
     expect(usage).toEqual({ type: 'usage', requestId: 'req-append', usage: { promptTokens: 31, completionTokens: 17 } })
   })
 
-  it('enforces the 2-proposals-per-turn limit and reports the third call as a tool error', async () => {
+  it('allows any number of proposals in one turn (no per-turn proposal cap)', async () => {
     const fixture = createChatFixture([
       sseResponse(
         toolSse([
           { id: 'c1', name: 'propose_file', args: { path: 'a.md', mode: 'create', content: 'A', summary: '新建 A' } },
           { id: 'c2', name: 'propose_file', args: { path: 'b.md', mode: 'create', content: 'B', summary: '新建 B' } },
-          { id: 'c3', name: 'propose_file', args: { path: 'c.md', mode: 'create', content: 'C', summary: '新建 C' } }
+          { id: 'c3', name: 'propose_file', args: { path: 'c.md', mode: 'create', content: 'C', summary: '新建 C' } },
+          { id: 'c4', name: 'propose_file', args: { path: 'd.md', mode: 'create', content: 'D', summary: '新建 D' } }
         ])
       ),
-      sseResponse(textSse('本轮最多两个候选，其余建议我写在正文里。'))
+      sseResponse(textSse('四个候选都准备好了，等待你确认。'))
     ])
     const { agent, root, requests } = fixture
-    const { result, events } = await runChat(agent, chatInput(root, { requestId: 'req-limit' }))
+    const { result, events } = await runChat(agent, chatInput(root, { requestId: 'req-unlimited' }))
 
-    expect(result.content).toBe('本轮最多两个候选，其余建议我写在正文里。')
+    expect(result.content).toBe('四个候选都准备好了，等待你确认。')
     expect(requests).toHaveLength(2)
     const proposals = proposalsOf(events)
-    expect(proposals.map((p) => p.path)).toEqual(['a.md', 'b.md'])
-    const tools = toolEventsOf(events)
-    const finished = tools.filter((t) => t.status !== 'running')
+    expect(proposals.map((p) => p.path)).toEqual(['a.md', 'b.md', 'c.md', 'd.md'])
+    const finished = toolEventsOf(events).filter((t) => t.status !== 'running')
     expect(finished.map((t) => `${t.name}:${t.status}`)).toEqual([
       'propose_file:done',
       'propose_file:done',
-      'propose_file:error'
+      'propose_file:done',
+      'propose_file:done'
     ])
-    expect(finished[2].detail).toContain('上限')
-    const secondMessages = requests[1].body.messages as Array<{ role: string; content: string }>
-    const lastTool = secondMessages[secondMessages.length - 1]
-    expect(lastTool.role).toBe('tool')
-    expect(lastTool.content).toContain('每轮最多生成 2 个候选提案')
-    expect(fs.existsSync(path.join(root, 'c.md'))).toBe(false)
+    // proposals never touch the disk
+    expect(fs.existsSync(path.join(root, 'a.md'))).toBe(false)
+    expect(fs.existsSync(path.join(root, 'd.md'))).toBe(false)
   })
 
   it('reports create-on-existing and replace-on-missing as tool errors without emitting proposals', async () => {
@@ -1572,7 +1576,7 @@ describe('AgentService.chat', () => {
     expect(results.get('e2')).toContain('未知工具')
   })
 
-  it('answers directly without tools, includes the latest 30 history turns and truncates context files', async () => {
+  it('answers directly without tools, keeps the full history and injects context files', async () => {
     const fixture = createChatFixture([sseResponse(textSse('直接回答即可。'))])
     const { agent, root, requests } = fixture
     const history = Array.from({ length: 34 }, (_, i) => ({
@@ -1590,11 +1594,12 @@ describe('AgentService.chat', () => {
     expect(toolEventsOf(events)).toHaveLength(0)
 
     const messages = requests[0].body.messages as Array<{ role: string; content: string }>
-    expect(messages).toHaveLength(1 + 30 + 1)
-    const historyMessages = messages.slice(1, 31)
-    expect(historyMessages[0].content).toBe('历史-4') // last 30 of 34 valid turns
-    expect(historyMessages[29].content).toBe('历史-33')
-    const userMessage = messages[31]
+    expect(messages).toHaveLength(1 + 34 + 1)
+    const historyMessages = messages.slice(1, 35)
+    expect(historyMessages[0].content).toBe('历史-0') // every valid history turn is kept
+    expect(historyMessages[33].content).toBe('历史-33')
+    expect(historyMessages.some((m) => m.content === '会被过滤')).toBe(false)
+    const userMessage = messages[35]
     expect(userMessage.role).toBe('user')
     expect(userMessage.content).toContain('<context_file path="01-地理/雾海群岛.md">')
     expect(userMessage.content).toContain('沉钟礁在群岛最北。')
@@ -1602,15 +1607,59 @@ describe('AgentService.chat', () => {
     expect(userMessage.content.endsWith('给个名字建议')).toBe(true)
   })
 
-  it('stops after the configured tool-round budget and appends an explanation', async () => {
-    const endlessList = (): Response => sseResponse(toolSse([{ id: 'call_loop', name: 'list_files', args: {} }]))
-    const fixture = createChatFixture([endlessList(), endlessList(), endlessList()], { serviceOptions: { maxToolRounds: 2 } })
+  it('continues tool rounds beyond the old 6-round limit when the calls vary (12 distinct rounds)', async () => {
+    const responses: Response[] = []
+    const dirs = ['', '01-地理', '02-势力', '03-人物']
+    for (let i = 0; i < 12; i += 1) {
+      responses.push(sseResponse(toolSse([{ id: `call_${i}`, name: 'list_files', args: { path: dirs[i % 4] } }])))
+    }
+    responses.push(sseResponse(textSse('十二轮工具调用后的最终回答。')))
+    const fixture = createChatFixture(responses)
+    writeFileDeep(fixture.root, '02-势力/织港行会.md', '# 织港行会')
+    writeFileDeep(fixture.root, '03-人物/林栖.md', '# 林栖')
     const { agent, root, requests } = fixture
-    const { result, events } = await runChat(agent, chatInput(root, { requestId: 'req-rounds' }))
-    expect(requests).toHaveLength(2)
-    expect(toolEventsOf(events).filter((t) => t.status === 'done')).toHaveLength(2)
-    expect(result.content).toContain('工具调用已达到本轮上限')
+    const { result, events } = await runChat(agent, chatInput(root, { requestId: 'req-many-rounds' }))
+    expect(requests).toHaveLength(13)
+    expect(result.content).toBe('十二轮工具调用后的最终回答。')
+    expect(toolEventsOf(events).filter((t) => t.status === 'done')).toHaveLength(12)
     expect(events[events.length - 1]).toMatchObject({ type: 'done', aborted: false })
+  })
+
+  it('skips identical repeated tool calls after 4 occurrences and aborts the turn at 8', async () => {
+    const endlessList = (): Response => sseResponse(toolSse([{ id: 'call_loop', name: 'list_files', args: {} }]))
+    const fixture = createChatFixture([
+      endlessList(),
+      endlessList(),
+      endlessList(),
+      endlessList(),
+      endlessList(),
+      endlessList(),
+      endlessList(),
+      endlessList()
+    ])
+    const { agent, root, requests } = fixture
+    let caught: unknown = null
+    const events: AgentEvent[] = []
+    try {
+      await agent.chat(chatInput(root, { requestId: 'req-loop' }), (e) => events.push(e))
+    } catch (err) {
+      caught = err
+    }
+    expect(requests).toHaveLength(8)
+    expect(caught).toBeInstanceOf(AgentError)
+    expect((caught as AgentError).code).toBe('loop')
+    expect((caught as AgentError).message).toContain('反复调用同一个工具')
+    const finished = toolEventsOf(events).filter((t) => t.status !== 'running')
+    expect(finished.map((t) => t.status)).toEqual(['done', 'done', 'done', 'error', 'error', 'error', 'error', 'error'])
+    expect(finished[3].detail).toContain('重复调用已跳过')
+    expect(finished[7].detail).toContain('检测到重复循环')
+    expect(events[events.length - 1]).toMatchObject({ type: 'error', requestId: 'req-loop' })
+    // the 4th+ calls are answered with a hint instead of running the tool again
+    const fifthMessages = requests[4].body.messages as Array<{ role: string; content: string }>
+    const lastTool = fifthMessages[fifthMessages.length - 1]
+    expect(lastTool.role).toBe('tool')
+    expect(lastTool.content).toContain('重复调用同一个工具')
+    expect(agent.activeRequests()).toEqual([])
   })
 
   it('rejects with a readable config error (and an error event) when no API key is configured', async () => {
@@ -1772,13 +1821,59 @@ describe('buildSystemPrompt', () => {
     expect(prompt).toContain('Worldloom')
     expect(prompt).toContain('先查再答')
     expect(prompt).toContain('不得假装读取')
-    expect(prompt).toContain('所有写入只能通过 propose_file')
-    expect(prompt).toContain('每轮最多 2 个提案')
+    expect(prompt).toContain('所有写入只能通过 propose_file 或 propose_edit')
+    expect(prompt).toContain('propose_edit')
+    expect(prompt).not.toContain('每轮最多 2 个提案')
+    expect(prompt).not.toContain('每轮最多')
     expect(prompt).toContain('保留原意与既有设定')
     expect(prompt).toContain('正典')
     expect(prompt).toContain('直接回答')
     expect(prompt).toContain('- 03-人物/林栖.md')
     expect(buildSystemPrompt([])).toContain('工作区暂时没有任何文件')
+  })
+
+  it('includes the editor snapshot (active file, dirty state, cursor, selection, tabs) when provided', () => {
+    const snapshot = {
+      activePath: '03-人物/林栖.md',
+      dirty: true,
+      selectionText: '她记得潮水的味道。',
+      cursorLine: 12,
+      cursorColumn: 7,
+      openPaths: ['03-人物/林栖.md', '00-世界观总览.md']
+    }
+    const block = formatEditorContextBlock(snapshot)
+    expect(block).toContain('当前编辑器状态')
+    expect(block).toContain('03-人物/林栖.md')
+    expect(block).toContain('有未保存的修改')
+    expect(block).toContain('第 12 行，第 7 列')
+    expect(block).toContain('她记得潮水的味道。')
+    expect(block).toContain('打开的文件标签（共 2 个）')
+    expect(block).toContain('00-世界观总览.md')
+    expect(formatEditorContextBlock(null)).toBe('')
+    expect(formatEditorContextBlock(undefined)).toBe('')
+
+    const prompt = buildSystemPrompt(['03-人物/林栖.md'], snapshot)
+    expect(prompt).toContain('当前编辑器状态')
+    expect(prompt).toContain('get_editor_context')
+    const idle = buildSystemPrompt([], { ...snapshot, activePath: null, dirty: false, selectionText: '' })
+    expect(idle).toContain('当前没有激活的文件')
+    expect(idle).not.toContain('有未保存的修改')
+  })
+})
+
+describe('matchesFindPattern', () => {
+  it('matches substrings case-insensitively and supports simple globs', () => {
+    expect(matchesFindPattern('03-人物/林栖.md', '人物')).toBe(true)
+    expect(matchesFindPattern('03-人物/林栖.md', 'LIN')).toBe(false)
+    expect(matchesFindPattern('notes/World.md', 'world')).toBe(true)
+    expect(matchesFindPattern('03-人物/林栖.md', '*.md')).toBe(true)
+    expect(matchesFindPattern('03-人物/林栖.md', '*.txt')).toBe(false)
+    expect(matchesFindPattern('03-人物/林栖.md', '03-*/林*.md')).toBe(true)
+    expect(matchesFindPattern('03-人物/林栖.md', '**/*.md')).toBe(true)
+    expect(matchesFindPattern('03-人物/林栖.md', '01-*')).toBe(false)
+    expect(matchesFindPattern('03-人物/林栖.md', '??')).toBe(false)
+    expect(matchesFindPattern('03-人物/林栖.md', '')).toBe(false)
+    expect(matchesFindPattern('03-人物/林栖.md', '林栖')).toBe(true)
   })
 })
 
@@ -1798,7 +1893,7 @@ describe('AgentService.testConnection', () => {
     expect(result.ok).toBe(true)
     expect(result.message).toContain('连接成功')
     expect(result.message).toContain('2 个模型')
-    expect(result.message).toContain('deepseek-chat')
+    expect(result.message).toContain('deepseek-flash')
     expect(typeof result.latencyMs).toBe('number')
     expect(result.latencyMs).toBeGreaterThanOrEqual(0)
 
@@ -1846,7 +1941,7 @@ describe('AgentService.testConnection', () => {
     expect(fixture.requests[1].url).toBe('https://api.deepseek.com/v1/chat/completions')
     expect(fixture.requests[1].method).toBe('POST')
     expect(fixture.requests[1].headers.authorization).toBe('Bearer sk-test-key')
-    expect(fixture.requests[1].body.model).toBe('deepseek-chat')
+    expect(fixture.requests[1].body.model).toBe('deepseek-flash')
     expect(fixture.requests[1].body.stream).toBe(false)
     expect(fixture.requests[1].body.max_tokens).toBe(1)
     expect(fixture.requests[1].body.messages).toEqual([{ role: 'user', content: 'ping' }])
@@ -2043,5 +2138,325 @@ describe('ensureSampleWorkspace', () => {
     expect(opened.info.stats.characters).toBeGreaterThan(0)
     const hits = await ws.search(sample.root, '林栖')
     expect(hits.length).toBeGreaterThan(0)
+  })
+})
+
+
+/* -------------------------------------------------------------------------- */
+/*  11. v0.3: moveEntry / onboarding / new tools / listModels                 */
+/* -------------------------------------------------------------------------- */
+
+describe('WorkspaceService.moveEntry', () => {
+  it('moves files and folders between directories and returns the new path + tree', async () => {
+    const ws = new WorkspaceService()
+    const root = makeTempDir()
+    writeFileDeep(root, '00-世界观总览.md', '# 世界观')
+    writeFileDeep(root, '03-人物/林栖.md', '# 林栖')
+    writeFileDeep(root, '01-地理/雾海群岛.md', '# 雾海群岛')
+
+    // file → a sub folder
+    const movedFile = await ws.moveEntry(root, '00-世界观总览.md', '01-地理')
+    expect(movedFile.path).toBe('01-地理/00-世界观总览.md')
+    expect(fs.existsSync(path.join(root, '00-世界观总览.md'))).toBe(false)
+    expect(fs.readFileSync(path.join(root, '01-地理/00-世界观总览.md'), 'utf8')).toBe('# 世界观')
+    expect(movedFile.tree.some((n) => n.name === '01-地理' && n.children?.some((c) => c.name === '00-世界观总览.md'))).toBe(
+      true
+    )
+
+    // folder → root (empty string means workspace root)
+    const movedFolder = await ws.moveEntry(root, '03-人物', '')
+    expect(movedFolder.path).toBe('03-人物')
+    expect(fs.existsSync(path.join(root, '03-人物/林栖.md'))).toBe(true)
+
+    // folder → another folder
+    const nested = await ws.moveEntry(root, '03-人物', '01-地理')
+    expect(nested.path).toBe('01-地理/03-人物')
+    expect(fs.existsSync(path.join(root, '01-地理/03-人物/林栖.md'))).toBe(true)
+
+    // move back to root
+    const back = await ws.moveEntry(root, '01-地理/03-人物', '')
+    expect(back.path).toBe('03-人物')
+    expect(back.tree.filter((n) => n.name === '03-人物' && n.type === 'folder')).toHaveLength(1)
+  })
+
+  it('treats a move into the same parent as a no-op', async () => {
+    const ws = new WorkspaceService()
+    const root = makeTempDir()
+    writeFileDeep(root, 'a.md', 'A')
+    const same = await ws.moveEntry(root, 'a.md', '.')
+    expect(same.path).toBe('a.md')
+    expect(fs.readFileSync(path.join(root, 'a.md'), 'utf8')).toBe('A')
+  })
+
+  it('rejects invalid moves with readable errors', async () => {
+    const ws = new WorkspaceService()
+    const root = makeTempDir()
+    writeFileDeep(root, 'a.md', 'A')
+    writeFileDeep(root, 'folder/x.md', 'X')
+    writeFileDeep(root, 'target/a.md', 'EXISTING')
+
+    await expect(ws.moveEntry(root, 'folder', 'folder')).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+    await expect(ws.moveEntry(root, 'folder', 'folder/inner')).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+    await expect(ws.moveEntry(root, 'f.md', 'folder')).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    await expect(ws.moveEntry(root, 'a.md', 'target')).rejects.toMatchObject({ code: 'ALREADY_EXISTS' })
+    await expect(ws.moveEntry(root, 'folder', 'missing-dir')).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    await expect(ws.moveEntry(root, '../escape.md', '')).rejects.toMatchObject({ code: 'INVALID_PATH' })
+    await expect(ws.moveEntry(root, 'a.md', 'target/../target')).rejects.toMatchObject({ code: 'INVALID_PATH' })
+    expect(fs.readFileSync(path.join(root, 'folder/x.md'), 'utf8')).toBe('X')
+    expect(fs.readFileSync(path.join(root, 'target/a.md'), 'utf8')).toBe('EXISTING')
+  })
+})
+
+describe('SettingsStore onboarding', () => {
+  it('defaults all onboarding steps to false and persists individual toggles', () => {
+    const dataDir = makeTempDir()
+    const store = new SettingsStore({ dataDir })
+    expect(store.getSettings().onboarding).toEqual({
+      dismissed: false,
+      workspace: false,
+      write: false,
+      model: false,
+      chat: false,
+      review: false
+    })
+    const next = store.applyPatch({ onboarding: { workspace: true, write: true, dismissed: true } })
+    expect(next.onboarding).toEqual({
+      dismissed: true,
+      workspace: true,
+      write: true,
+      model: false,
+      chat: false,
+      review: false
+    })
+    // other steps are preserved on partial patches
+    expect(store.applyPatch({ onboarding: { chat: true } }).onboarding).toEqual({
+      dismissed: true,
+      workspace: true,
+      write: true,
+      model: false,
+      chat: true,
+      review: false
+    })
+    const reloaded = new SettingsStore({ dataDir })
+    expect(reloaded.getSettings().onboarding).toEqual({
+      dismissed: true,
+      workspace: true,
+      write: true,
+      model: false,
+      chat: true,
+      review: false
+    })
+    expect(() => store.applyPatch({ onboarding: { workspace: 'yes' as never } })).toThrow('必须是布尔值')
+    expect(() => store.applyPatch({ onboarding: 'yes' as never })).toThrow('引导进度格式无效')
+  })
+})
+
+describe('AgentService v0.3 tools (find_files / editor context / propose_edit)', () => {
+  it('find_files supports substring and wildcard patterns', async () => {
+    const fixture = createChatFixture([
+      sseResponse(
+        toolSse([
+          { id: 'f1', name: 'find_files', args: { pattern: '人物' } },
+          { id: 'f2', name: 'find_files', args: { pattern: '*.md' } },
+          { id: 'f3', name: 'find_files', args: { pattern: '03-*/林*.md' } },
+          { id: 'f4', name: 'find_files', args: { pattern: 'no-such-file' } }
+        ])
+      ),
+      sseResponse(textSse('找到了。'))
+    ])
+    writeFileDeep(fixture.root, '03-人物/林栖.md', '# 林栖')
+    const { agent, root, requests } = fixture
+    await runChat(agent, chatInput(root, { requestId: 'req-find' }))
+    const secondMessages = requests[1].body.messages as Array<{ role: string; content: string }>
+    const results = secondMessages.filter((m) => m.role === 'tool').map((m) => m.content)
+    expect(results[0]).toContain('匹配「人物」的路径共')
+    expect(results[0]).toContain('03-人物/林栖.md')
+    expect(results[1]).toContain('00-世界观总览.md')
+    expect(results[1]).toContain('雾海群岛.md')
+    expect(results[2]).toContain('03-人物/林栖.md')
+    expect(results[3]).toContain('没有找到匹配')
+  })
+
+  it('injects the editor snapshot into the prompt and lets the model call get_editor_context', async () => {
+    const fixture = createChatFixture([
+      sseResponse(toolSse([{ id: 'ctx1', name: 'get_editor_context', args: {} }])),
+      sseResponse(textSse('已读取编辑器状态。'))
+    ])
+    const { agent, root, requests } = fixture
+    const editorContext = {
+      activePath: '00-世界观总览.md',
+      dirty: true,
+      selectionText: '雾海不是海。',
+      cursorLine: 3,
+      cursorColumn: 5,
+      openPaths: ['00-世界观总览.md', '01-地理/雾海群岛.md']
+    }
+    const { result, events } = await runChat(agent, chatInput(root, { requestId: 'req-editor', editorContext }))
+    expect(result.content).toBe('已读取编辑器状态。')
+    expect(requests).toHaveLength(2)
+    const firstMessages = requests[0].body.messages as Array<{ role: string; content: string }>
+    const system = firstMessages[0].content
+    expect(system).toContain('当前编辑器状态')
+    expect(system).toContain('00-世界观总览.md')
+    expect(system).toContain('有未保存的修改')
+    expect(system).toContain('第 3 行，第 5 列')
+    expect(system).toContain('雾海不是海。')
+    const userMessage = firstMessages[firstMessages.length - 1]
+    expect(userMessage.role).toBe('user')
+    expect(userMessage.content).toContain('当前编辑器状态')
+    expect(userMessage.content.endsWith('请扩写世界观。')).toBe(true)
+    const finished = toolEventsOf(events).filter((t) => t.status !== 'running')
+    expect(finished.map((t) => `${t.name}:${t.status}`)).toEqual(['get_editor_context:done'])
+    const secondMessages = requests[1].body.messages as Array<{ role: string; content: string }>
+    const toolResult = secondMessages[secondMessages.length - 1]
+    expect(toolResult.role).toBe('tool')
+    expect(toolResult.content).toContain('当前编辑器状态')
+    expect(toolResult.content).toContain('有未保存的修改')
+    expect(toolResult.content).toContain('雾海不是海。')
+  })
+
+  it('propose_edit builds a localized replace proposal and reports missing old_text / missing files', async () => {
+    const fixture = createChatFixture([
+      sseResponse(
+        toolSse([
+          {
+            id: 'e1',
+            name: 'propose_edit',
+            args: {
+              path: '00-世界观总览.md',
+              old_text: '雾海不是海。',
+              new_text: '雾海是一片会流动的陆地。',
+              summary: '改写开篇'
+            }
+          },
+          { id: 'e2', name: 'propose_edit', args: { path: '00-世界观总览.md', old_text: '不存在的句子', new_text: 'X', summary: '找不到原文' } },
+          { id: 'e3', name: 'propose_edit', args: { path: '不存在.md', old_text: 'A', new_text: 'B', summary: '文件不存在' } },
+          { id: 'e4', name: 'propose_edit', args: { path: '00-世界观总览.md', old_text: '', new_text: 'B', summary: '空原文' } }
+        ])
+      ),
+      sseResponse(textSse('已给出一个局部修改候选。'))
+    ])
+    const { agent, root, requests } = fixture
+    const { result, events } = await runChat(agent, chatInput(root, { requestId: 'req-edit' }))
+    expect(result.content).toBe('已给出一个局部修改候选。')
+    const proposals = proposalsOf(events)
+    expect(proposals).toHaveLength(1)
+    expect(proposals[0]).toMatchObject({
+      path: '00-世界观总览.md',
+      mode: 'replace',
+      baseContent: ORIGINAL_WORLD,
+      content: '# 世界观\n雾海是一片会流动的陆地。',
+      summary: '改写开篇'
+    })
+    expect(typeof proposals[0].baseMtime).toBe('number')
+    expect(fs.readFileSync(path.join(root, '00-世界观总览.md'), 'utf8')).toBe(ORIGINAL_WORLD)
+    const secondMessages = requests[1].body.messages as Array<{ role: string; content: string }>
+    const results = secondMessages.filter((m) => m.role === 'tool').map((m) => m.content)
+    expect(results[0]).toContain('已生成候选局部修改提案')
+    expect(results[0]).toContain('尚未保存')
+    expect(results[1]).toContain('没有在 00-世界观总览.md 中找到 old_text')
+    expect(results[2]).toContain('文件不存在')
+    expect(results[3]).toContain('old_text')
+    const finished = toolEventsOf(events).filter((t) => t.status !== 'running')
+    expect(finished.map((t) => t.status)).toEqual(['done', 'error', 'error', 'error'])
+  })
+
+  it('propose_edit rejects ambiguous matches unless replace_all is true', async () => {
+    const fixture = createChatFixture([
+      sseResponse(
+        toolSse([
+          {
+            id: 'm1',
+            name: 'propose_edit',
+            args: { path: 'dup.md', old_text: '潮汐', new_text: '潮信', summary: '改一处' }
+          },
+          {
+            id: 'm2',
+            name: 'propose_edit',
+            args: { path: 'dup.md', old_text: '潮汐', new_text: '潮信', replace_all: true, summary: '全部替换' }
+          }
+        ])
+      ),
+      sseResponse(textSse('已给出全部替换的候选。'))
+    ])
+    writeFileDeep(fixture.root, 'dup.md', '潮汐 潮汐 潮汐')
+    const { agent, root, requests } = fixture
+    const { events } = await runChat(agent, chatInput(root, { requestId: 'req-edit-all' }))
+    const proposals = proposalsOf(events)
+    expect(proposals).toHaveLength(1)
+    expect(proposals[0]).toMatchObject({ path: 'dup.md', content: '潮信 潮信 潮信', baseContent: '潮汐 潮汐 潮汐' })
+    const secondMessages = requests[1].body.messages as Array<{ role: string; content: string }>
+    const results = secondMessages.filter((m) => m.role === 'tool').map((m) => m.content)
+    expect(results[0]).toContain('出现了 3 次')
+    expect(results[0]).toContain('replace_all')
+    expect(results[1]).toContain('共替换 3 处')
+    expect(fs.readFileSync(path.join(root, 'dup.md'), 'utf8')).toBe('潮汐 潮汐 潮汐')
+  })
+
+  it('get_editor_context reports that no snapshot is available when none was provided', async () => {
+    const fixture = createChatFixture([
+      sseResponse(toolSse([{ id: 'ctx0', name: 'get_editor_context', args: {} }])),
+      sseResponse(textSse('好的。'))
+    ])
+    const { agent, root, requests } = fixture
+    await runChat(agent, chatInput(root, { requestId: 'req-no-editor' }))
+    const secondMessages = requests[1].body.messages as Array<{ role: string; content: string }>
+    const toolResult = secondMessages[secondMessages.length - 1]
+    expect(toolResult.role).toBe('tool')
+    expect(toolResult.content).toContain('当前没有编辑器状态快照')
+  })
+})
+
+describe('AgentService.listModels', () => {
+  it('GETs {base}/models with Bearer auth and returns sorted unique model ids', async () => {
+    const fixture = createChatFixture([
+      jsonResponse({ object: 'list', data: [{ id: 'deepseek-reasoner' }, { id: 'deepseek-flash' }, { id: 'deepseek-reasoner' }] })
+    ])
+    const result = await fixture.agent.listModels()
+    expect(result).toEqual({ ok: true, models: ['deepseek-flash', 'deepseek-reasoner'] })
+    expect(fixture.requests).toHaveLength(1)
+    expect(fixture.requests[0].method).toBe('GET')
+    expect(fixture.requests[0].url).toBe('https://api.deepseek.com/v1/models')
+    expect(fixture.requests[0].headers.authorization).toBe('Bearer sk-test-key')
+  })
+
+  it('honors the patch baseUrl/apiKey without persisting anything', async () => {
+    const fixture = createChatFixture([jsonResponse({ data: [{ id: 'qwen2.5' }, { name: 'qwen3' }] })])
+    const result = await fixture.agent.listModels({ baseUrl: 'http://localhost:11434', apiKey: null })
+    expect(result).toEqual({ ok: true, models: ['qwen2.5', 'qwen3'] })
+    expect(fixture.requests[0].url).toBe('http://localhost:11434/v1/models')
+    expect(fixture.requests[0].headers.authorization).toBeUndefined()
+    expect(fixture.store.getSettings().agent.baseUrl).toBe('https://api.deepseek.com')
+  })
+
+  it('reports readable failures for missing key, 401, 429, 404, invalid JSON, empty lists and bad baseUrl', async () => {
+    const noKey = createChatFixture([], { key: null })
+    const missing = await noKey.agent.listModels()
+    expect(missing).toEqual({
+      ok: false,
+      models: [],
+      message: '尚未配置 API 密钥：请先填写密钥再获取模型列表（本地模型服务可留空）。'
+    })
+    expect(noKey.requests).toHaveLength(0)
+
+    const unauthorized = createChatFixture([jsonResponse({ error: { message: 'bad key' } }, 401)])
+    expect((await unauthorized.agent.listModels()).message).toContain('API 密钥无效')
+
+    const limited = createChatFixture([jsonResponse({}, 429)])
+    expect((await limited.agent.listModels()).message).toContain('请求过于频繁')
+
+    const noModels = createChatFixture([new Response('not found', { status: 404 })])
+    const notFound = await noModels.agent.listModels()
+    expect(notFound.ok).toBe(false)
+    expect(notFound.message).toContain('未提供 /models 接口')
+
+    const badJson = createChatFixture([new Response('<html>oops</html>', { status: 200 })])
+    expect((await badJson.agent.listModels()).message).toContain('不是合法的 JSON')
+
+    const empty = createChatFixture([jsonResponse({ data: [] })])
+    expect((await empty.agent.listModels()).message).toContain('空的模型列表')
+
+    const invalidBase = createChatFixture([])
+    expect((await invalidBase.agent.listModels({ baseUrl: 'ftp://example.com' })).message).toContain('API 地址无效')
   })
 })

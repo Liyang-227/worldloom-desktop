@@ -1,7 +1,7 @@
 {
   "name": "worldloom-desktop",
   "productName": "Worldloom",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Worldloom（织界）— 面向长线世界设定创作者的本地优先桌面智能体写作工作台",
   "keywords": [
     "electron",

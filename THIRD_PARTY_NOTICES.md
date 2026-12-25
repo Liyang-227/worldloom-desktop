@@ -1,6 +1,6 @@
 # 第三方组件与素材声明 / Third-Party Notices
 
-Worldloom 织界 0.2.0 在运行时使用下列开源组件、字体与 Electron 运行时。
+Worldloom 织界 0.3.0 在运行时使用下列开源组件、字体与 Electron 运行时。
 除本文件列出的第三方组件外，本仓库的应用源码、界面设计与原创视觉资产以根目录
 [LICENSE](LICENSE)（MIT）发布。各第三方组件仍适用其自身许可。
 

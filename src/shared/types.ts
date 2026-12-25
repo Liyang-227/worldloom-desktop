@@ -12,9 +12,19 @@ export interface AgentSettings {
   hasApiKey: boolean
 }
 
+export interface OnboardingProgress {
+  dismissed: boolean
+  workspace: boolean
+  write: boolean
+  model: boolean
+  chat: boolean
+  review: boolean
+}
+
 export interface AppSettings {
   theme: ThemePreference
   agent: AgentSettings
+  onboarding: OnboardingProgress
 }
 
 export interface SettingsPatch {
@@ -26,6 +36,17 @@ export interface SettingsPatch {
     apiKey?: string | null
     temperature?: number
   }
+  onboarding?: Partial<OnboardingProgress>
+}
+
+/** Snapshot of the built-in editor surface, forwarded with each chat turn. */
+export interface EditorContextSnapshot {
+  activePath: string | null
+  dirty: boolean
+  selectionText: string
+  cursorLine: number
+  cursorColumn: number
+  openPaths: string[]
 }
 
 export interface RecentProject {
@@ -111,6 +132,12 @@ export interface TestConnectionResult {
   latencyMs?: number
 }
 
+export interface ModelListResult {
+  ok: boolean
+  models: string[]
+  message?: string
+}
+
 /* -------------------------------- Sessions -------------------------------- */
 
 export type ProposalStatus = 'pending' | 'applied' | 'discarded' | 'conflict'
@@ -155,6 +182,7 @@ export interface ChatMessage {
   error?: string
   aborted?: boolean
   durationMs?: number
+  usage?: { promptTokens?: number; completionTokens?: number }
 }
 
 export interface ChatSession {
@@ -176,6 +204,7 @@ export interface AgentChatInput {
   prompt: string
   history: HistoryTurn[]
   contextFiles?: string[]
+  editorContext?: EditorContextSnapshot
 }
 
 export type AgentEvent =
@@ -244,6 +273,7 @@ export interface WorldloomApi {
     ): Promise<WriteResult>
     create(input: CreateEntryInput): Promise<{ path: string; tree: TreeNode[] }>
     rename(root: string, path: string, newName: string): Promise<{ path: string; tree: TreeNode[] }>
+    move(root: string, path: string, targetDir: string): Promise<{ path: string; tree: TreeNode[] }>
     remove(root: string, path: string): Promise<{ tree: TreeNode[] }>
     search(root: string, query: string): Promise<SearchHit[]>
   }
@@ -255,6 +285,7 @@ export interface WorldloomApi {
   agent: {
     chat(input: AgentChatInput): Promise<AgentChatResult>
     abort(requestId: string): Promise<void>
+    listModels(patch?: { baseUrl?: string; apiKey?: string | null }): Promise<ModelListResult>
     testConnection(patch?: {
       baseUrl?: string
       model?: string
@@ -288,6 +319,7 @@ export const IPC = {
   filesWrite: 'files:write',
   filesCreate: 'files:create',
   filesRename: 'files:rename',
+  filesMove: 'files:move',
   filesRemove: 'files:remove',
   filesSearch: 'files:search',
   sessionsList: 'sessions:list',
@@ -295,6 +327,7 @@ export const IPC = {
   sessionsRemove: 'sessions:remove',
   agentChat: 'agent:chat',
   agentAbort: 'agent:abort',
+  agentModels: 'agent:models',
   agentTest: 'agent:test',
   agentEvent: 'agent:event'
 } as const

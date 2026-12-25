@@ -23,7 +23,9 @@ import type {
   BootstrapPayload,
   ChatSession,
   CreateEntryInput,
+  EditorContextSnapshot,
   FileContent,
+  ModelListResult,
   OpenProjectResult,
   SearchHit,
   SettingsPatch,
@@ -33,7 +35,7 @@ import type {
   WindowState,
   WriteResult
 } from '@shared/types'
-import { AgentService, type AgentTestPatch } from './agent'
+import { AgentService, type AgentModelsPatch, type AgentTestPatch } from './agent'
 import { ensureSampleWorkspace } from './sample'
 import { RecentStore, SecretCipher, SessionStore, SettingsStore } from './storage'
 import { WorkspaceService } from './workspace'
@@ -346,6 +348,28 @@ function assertRecord(value: unknown, label: string): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
+function assertFiniteNumber(value: unknown, label: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error(`${label}必须是数字。`)
+  return value
+}
+
+/** Validate the editor snapshot sent from the renderer before it reaches the model context. */
+function parseEditorContext(value: unknown): EditorContextSnapshot {
+  const record = assertRecord(value, '编辑器状态')
+  const activePath = record.activePath === null ? null : assertString(record.activePath, '编辑器状态中的文件路径')
+  if (typeof record.dirty !== 'boolean') throw new Error('编辑器状态中的 dirty 必须是布尔值。')
+  const selectionText = assertString(record.selectionText, '编辑器状态中的选中文本')
+  const cursorLine = Math.max(1, Math.floor(assertFiniteNumber(record.cursorLine, '编辑器状态中的光标行号')))
+  const cursorColumn = Math.max(1, Math.floor(assertFiniteNumber(record.cursorColumn, '编辑器状态中的光标列号')))
+  if (!Array.isArray(record.openPaths)) throw new Error('编辑器状态中的 openPaths 必须是数组。')
+  const openPaths: string[] = []
+  for (const item of record.openPaths) {
+    if (typeof item !== 'string') throw new Error('编辑器状态中的 openPaths 只能包含文本路径。')
+    openPaths.push(item)
+  }
+  return { activePath, dirty: record.dirty, selectionText, cursorLine, cursorColumn, openPaths }
+}
+
 /* -------------------------------------------------------------------------- */
 /*  IPC handlers                                                              */
 /* -------------------------------------------------------------------------- */
@@ -564,6 +588,23 @@ function registerIpcHandlers(): void {
     }
   )
 
+  handleIpc(
+    IPC.filesMove,
+    async (
+      _event,
+      root: unknown,
+      filePath: unknown,
+      targetDir: unknown
+    ): Promise<{ path: string; tree: TreeNode[] }> => {
+      const { workspace } = requireServices()
+      return workspace.moveEntry(
+        assertNonEmptyString(root, '工作区路径'),
+        assertNonEmptyString(filePath, '文件路径'),
+        assertString(targetDir, '目标文件夹')
+      )
+    }
+  )
+
   handleIpc(IPC.filesRemove, async (_event, root: unknown, filePath: unknown): Promise<{ tree: TreeNode[] }> => {
     const { workspace } = requireServices()
     return workspace.removeEntry(assertNonEmptyString(root, '工作区路径'), assertNonEmptyString(filePath, '文件路径'))
@@ -603,7 +644,10 @@ function registerIpcHandlers(): void {
       root: assertNonEmptyString(record.root, '工作区路径'),
       prompt: assertNonEmptyString(record.prompt, '提示内容'),
       history: Array.isArray(record.history) ? (record.history as AgentChatInput['history']) : [],
-      ...(Array.isArray(record.contextFiles) ? { contextFiles: record.contextFiles as string[] } : {})
+      ...(Array.isArray(record.contextFiles) ? { contextFiles: record.contextFiles as string[] } : {}),
+      ...(record.editorContext !== undefined && record.editorContext !== null
+        ? { editorContext: parseEditorContext(record.editorContext) }
+        : {})
     }
     return agent.chat(chatInput, (evt: AgentEvent) => {
       if (event.sender.isDestroyed()) return
@@ -618,6 +662,19 @@ function registerIpcHandlers(): void {
   handleIpc(IPC.agentAbort, (_event, requestId: unknown): boolean => {
     const { agent } = requireServices()
     return agent.abort(assertNonEmptyString(requestId, '请求标识'))
+  })
+
+  handleIpc(IPC.agentModels, async (_event, patch: unknown): Promise<ModelListResult> => {
+    const { agent } = requireServices()
+    if (patch === undefined || patch === null) return agent.listModels()
+    const record = assertRecord(patch, '模型列表参数')
+    const modelsPatch: AgentModelsPatch = {}
+    if (record.baseUrl !== undefined) modelsPatch.baseUrl = assertString(record.baseUrl, 'API 地址')
+    if (record.apiKey !== undefined) {
+      if (record.apiKey === null) modelsPatch.apiKey = null
+      else modelsPatch.apiKey = assertString(record.apiKey, 'API 密钥')
+    }
+    return agent.listModels(modelsPatch)
   })
 
   handleIpc(IPC.agentTest, async (_event, patch: unknown): Promise<TestConnectionResult> => {

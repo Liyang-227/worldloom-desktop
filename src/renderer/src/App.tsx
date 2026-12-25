@@ -14,6 +14,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Clapperboard,
+  Compass,
   FilePlus2,
   FileText,
   FolderOpen,
@@ -34,8 +35,10 @@ import type {
   AppSettings,
   ChatMessage,
   ChatSession,
+  EditorContextSnapshot,
   FileContent,
   FileProposal,
+  OnboardingProgress,
   OpenProjectResult,
   ProjectInfo,
   RecentProject,
@@ -53,6 +56,8 @@ import { WelcomeScreen } from './components/welcome/WelcomeScreen'
 import { SettingsDialog } from './components/settings/SettingsDialog'
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette'
 import { BrandIdent } from './components/BrandIdent'
+import { BootSplash } from './components/splash/BootSplash'
+import { GuidedChecklist } from './components/onboarding/GuidedChecklist'
 import { ConfirmDialog, Modal } from './components/common/Modal'
 import { WindowControls } from './components/WindowControls'
 import './styles/app.css'
@@ -68,6 +73,25 @@ const COLLAPSE_SIDEBAR_KEY = 'wl.sidebarOpen'
 const COLLAPSE_AGENT_KEY = 'wl.agentOpen'
 const SIDEBAR_WIDTH_KEY = 'wl.sidebarWidth'
 const AGENT_WIDTH_KEY = 'wl.agentWidth'
+const GUIDE_OPEN_KEY = 'wl.guideOpen'
+const SPLASH_MIN_MS = 1650
+const ONBOARDING_DEFAULTS: OnboardingProgress = {
+  dismissed: false,
+  workspace: false,
+  write: false,
+  model: false,
+  chat: false,
+  review: false
+}
+
+const EMPTY_EDITOR_CONTEXT: EditorContextSnapshot = {
+  activePath: null,
+  dirty: false,
+  selectionText: '',
+  cursorLine: 1,
+  cursorColumn: 1,
+  openPaths: []
+}
 
 type BusyKind = 'pick' | 'sample' | 'recent' | 'refresh' | null
 type ToastTone = 'info' | 'success' | 'error'
@@ -105,6 +129,10 @@ function isLocalEndpoint(baseUrl: string): boolean {
   } catch {
     return false
   }
+}
+
+function hasUsableKeyFor(settings: AppSettings): boolean {
+  return settings.agent.hasApiKey || isLocalEndpoint(settings.agent.baseUrl)
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -228,6 +256,8 @@ export default function App(): React.JSX.Element {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [identOpen, setIdentOpen] = useState(false)
+  const [splashVisible, setSplashVisible] = useState(true)
+  const [splashMinElapsed, setSplashMinElapsed] = useState(false)
 
   /* --------------------------------- workspace -------------------------------- */
   const [project, setProject] = useState<ProjectInfo | null>(null)
@@ -255,6 +285,7 @@ export default function App(): React.JSX.Element {
   const [contextFiles, setContextFiles] = useState<string[]>([])
   const [streaming, setStreaming] = useState<StreamingState | null>(null)
   const [applyingProposalId, setApplyingProposalId] = useState<string | null>(null)
+  const [editorContext, setEditorContext] = useState<EditorContextSnapshot>(EMPTY_EDITOR_CONTEXT)
 
   /* ---------------------------------- layout ---------------------------------- */
   const [sidebarOpen, setSidebarOpen] = useState(() => readStoredBool(COLLAPSE_SIDEBAR_KEY, true))
@@ -265,6 +296,7 @@ export default function App(): React.JSX.Element {
   const [agentWidth, setAgentWidth] = useState(() =>
     readStoredWidth(AGENT_WIDTH_KEY, AGENT_DEFAULT, AGENT_MIN, AGENT_MAX)
   )
+  const [guideOpen, setGuideOpen] = useState(() => readStoredBool(GUIDE_OPEN_KEY, true))
   const [dragging, setDragging] = useState<DragKind | null>(null)
 
   /* ---------------------------------- toasts ---------------------------------- */
@@ -287,12 +319,16 @@ export default function App(): React.JSX.Element {
   const savePromisesRef = useRef(new Map<string, Promise<boolean>>())
   const toastTimers = useRef(new Map<string, number>())
   const projectEpochRef = useRef(0)
+  const settingsRef = useRef<AppSettings | null>(null)
+  const editorContextRef = useRef<EditorContextSnapshot>(EMPTY_EDITOR_CONTEXT)
   const sidebarWidthRef = useRef(sidebarWidth)
   const agentWidthRef = useRef(agentWidth)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
 
   sidebarWidthRef.current = sidebarWidth
   agentWidthRef.current = agentWidth
+  settingsRef.current = settings
+  editorContextRef.current = editorContext
 
   const projectRoot = project?.root ?? null
 
@@ -372,6 +408,23 @@ export default function App(): React.JSX.Element {
     )
     toastTimers.current.set(id, timer)
   }, [])
+
+  const markOnboarding = useCallback(
+    (patch: Partial<OnboardingProgress>) => {
+      const current = settingsRef.current
+      if (!current) return
+      const onboarding = { ...ONBOARDING_DEFAULTS, ...(current.onboarding ?? {}) }
+      const keys = Object.keys(patch) as (keyof OnboardingProgress)[]
+      if (!keys.some((key) => patch[key] !== undefined && onboarding[key] !== patch[key])) return
+      const nextOnboarding: OnboardingProgress = { ...onboarding, ...patch }
+      settingsRef.current = { ...current, onboarding: nextOnboarding }
+      setSettings((previous) => (previous ? { ...previous, onboarding: nextOnboarding } : previous))
+      void window.worldloom.app.updateSettings({ onboarding: patch }).catch((cause) => {
+        pushToast(`保存引导进度失败：${errorMessage(cause, '本地写入失败。')}`, 'error')
+      })
+    },
+    [pushToast]
+  )
 
   useEffect(
     () => () => {
@@ -608,9 +661,12 @@ export default function App(): React.JSX.Element {
 
   const handleChange = useCallback(
     (path: string, value: string) => {
+      const before = tabsRef.current.find((tab) => tab.path === path)
+      const dirty = before ? value !== before.savedContent : false
       patchTab(path, (tab) => ({ ...tab, content: value, dirty: value !== tab.savedContent }))
+      if (dirty) markOnboarding({ write: true })
     },
-    [patchTab]
+    [markOnboarding, patchTab]
   )
 
   const handleSave = useCallback(
@@ -773,6 +829,10 @@ export default function App(): React.JSX.Element {
         })
         return
       }
+      if (event.type === 'usage') {
+        mutateStreamMessage(current, (message) => ({ ...message, usage: event.usage }))
+        return
+      }
       if (event.type === 'done') {
         finishStreaming(current.requestId, { content: event.content, aborted: event.aborted })
         return
@@ -780,7 +840,7 @@ export default function App(): React.JSX.Element {
       if (event.type === 'error') {
         finishStreaming(current.requestId, { error: event.message || 'Agent 请求失败。' })
       }
-      // `start` and `usage` currently carry no state we need to surface.
+      // `start` carries no state we need to surface.
     })
     return unsubscribe
   }, [finishStreaming, mutateStreamMessage])
@@ -862,7 +922,6 @@ export default function App(): React.JSX.Element {
         }
         const history = (existing?.messages ?? [])
           .filter((message) => message.content.trim().length > 0 && !message.error)
-          .slice(-24)
           .map((message) => ({ role: message.role, content: message.content }))
         const nextSession: ChatSession = existing
           ? {
@@ -890,9 +949,17 @@ export default function App(): React.JSX.Element {
         }
         streamingRef.current = { ...streamState, root, startedAt: Date.now() }
         setStreaming(streamState)
+        markOnboarding({ chat: true })
 
         window.worldloom.agent
-          .chat({ requestId, root, prompt, history, contextFiles: contextPayload })
+          .chat({
+            requestId,
+            root,
+            prompt,
+            history,
+            contextFiles: contextPayload,
+            editorContext: editorContextRef.current
+          })
           .then((result) => {
             if (streamingRef.current?.requestId === requestId) {
               finishStreaming(requestId, { content: result.content, aborted: result.aborted })
@@ -909,7 +976,7 @@ export default function App(): React.JSX.Element {
         sendingRef.current = false
       }
     },
-    [commitActiveSessionId, commitSessions, finishStreaming, flushTab, pushToast]
+    [commitActiveSessionId, commitSessions, finishStreaming, flushTab, markOnboarding, pushToast]
   )
 
   const handleSelectSession = useCallback(
@@ -1153,6 +1220,7 @@ export default function App(): React.JSX.Element {
           status: 'applied',
           error: undefined
         }))
+        markOnboarding({ review: true })
 
         const existingTab = tabsRef.current.find((tab) => tab.path === proposal.path)
         if (existingTab) {
@@ -1207,6 +1275,7 @@ export default function App(): React.JSX.Element {
       commitRecentFiles,
       commitTabs,
       findProposalLocation,
+      markOnboarding,
       patchTab,
       pushToast,
       refreshWorkspace,
@@ -1225,9 +1294,10 @@ export default function App(): React.JSX.Element {
         status: 'discarded',
         error: undefined
       }))
+      markOnboarding({ review: true })
       pushToast('已放弃这条提案。', 'info')
     },
-    [findProposalLocation, pushToast, updateProposalState]
+    [findProposalLocation, markOnboarding, pushToast, updateProposalState]
   )
 
   const applyProjectResult = useCallback(
@@ -1249,9 +1319,11 @@ export default function App(): React.JSX.Element {
       commitSessions([])
       commitActiveSessionId(null)
       commitContextFiles([])
+      setEditorContext(EMPTY_EDITOR_CONTEXT)
       commitTree(result.tree)
       commitProject(result.info)
       setRecentProjects(result.recentProjects)
+      markOnboarding({ workspace: true })
 
       const root = result.info.root
       void (async () => {
@@ -1288,6 +1360,7 @@ export default function App(): React.JSX.Element {
       commitTabs,
       commitTree,
       finishStreaming,
+      markOnboarding,
       openFile,
       pushToast
     ]
@@ -1466,6 +1539,58 @@ export default function App(): React.JSX.Element {
     [commitActivePath, commitContextFiles, commitRecentFiles, commitTabs, commitTree, openFile, pushToast, refreshWorkspace]
   )
 
+  const handleMove = useCallback(
+    async (oldPath: string, targetDir: string) => {
+      const root = projectRef.current?.root
+      if (!root) throw new Error('尚未打开创作空间。')
+      const result = await window.worldloom.files.move(root, oldPath, targetDir)
+      if (projectRef.current?.root !== root) return
+      const newPath = result.path
+      if (newPath === oldPath) return
+      const changed = (path: string): string => {
+        if (path === oldPath) return newPath
+        if (path.startsWith(`${oldPath}/`)) return `${newPath}${path.slice(oldPath.length)}`
+        return path
+      }
+      const previousTabs = tabsRef.current
+      const mappedTabs: EditorTab[] = []
+      const reloadPaths: string[] = []
+      for (const tab of previousTabs) {
+        const mapped = changed(tab.path)
+        if (mapped === tab.path) {
+          mappedTabs.push(tab)
+        } else if (tab.loading) {
+          reloadPaths.push(mapped)
+        } else {
+          mappedTabs.push({ ...tab, path: mapped })
+        }
+      }
+      const activeBefore = activePathRef.current
+      const mappedActive = activeBefore ? changed(activeBefore) : null
+      commitTabs(mappedTabs)
+      commitActivePath(mappedActive)
+      commitContextFiles((previous) => Array.from(new Set(previous.map(changed))))
+      commitRecentFiles((previous) => {
+        const seen = new Set<string>()
+        const next: string[] = []
+        for (const path of previous) {
+          const mapped = changed(path)
+          if (!seen.has(mapped)) {
+            seen.add(mapped)
+            next.push(mapped)
+          }
+        }
+        return next
+      })
+      commitTree(result.tree)
+      for (const path of reloadPaths) void openFile(path, root)
+      commitActivePath(mappedActive)
+      pushToast(`已移动到「${targetDir ? basename(targetDir) : '项目根目录'}」。`, 'success')
+      void refreshWorkspace({ silent: true, root, preserveTabs: true })
+    },
+    [commitActivePath, commitContextFiles, commitRecentFiles, commitTabs, commitTree, openFile, pushToast, refreshWorkspace]
+  )
+
   const handleDelete = useCallback(
     async (path: string) => {
       const root = projectRef.current?.root
@@ -1563,6 +1688,23 @@ export default function App(): React.JSX.Element {
 
   /* -------------------------------- settings/theme ----------------------------- */
   useEffect(() => {
+    const timer = window.setTimeout(() => setSplashMinElapsed(true), SPLASH_MIN_MS)
+    return () => window.clearTimeout(timer)
+  }, [])
+
+  useEffect(() => {
+    if (boot !== 'ready' || !settings || !splashMinElapsed) return
+    const timer = window.setTimeout(() => setSplashVisible(false), 220)
+    return () => window.clearTimeout(timer)
+  }, [boot, settings, splashMinElapsed])
+
+  useEffect(() => {
+    if (!settings || settings.onboarding?.model) return
+    if (!hasUsableKeyFor(settings)) return
+    markOnboarding({ model: true })
+  }, [markOnboarding, settings])
+
+  useEffect(() => {
     let cancelled = false
     void (async () => {
       try {
@@ -1631,6 +1773,10 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     writeStored(AGENT_WIDTH_KEY, String(Math.round(agentWidth)))
   }, [agentWidth])
+
+  useEffect(() => {
+    writeStored(GUIDE_OPEN_KEY, guideOpen ? '1' : '0')
+  }, [guideOpen])
 
   const startResize = useCallback((kind: DragKind, event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return
@@ -1779,11 +1925,8 @@ export default function App(): React.JSX.Element {
   const characterCount = useMemo(() => (activeTab ? countCharacters(activeTab.content) : 0), [activeTab])
 
   const modelLabel = settings?.agent.model || '未配置模型'
-  const hasUsableKey = settings
-    ? settings.agent.hasApiKey ||
-      isLocalEndpoint(settings.agent.baseUrl) ||
-      /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(\/|$)/i.test(settings.agent.baseUrl)
-    : false
+  const hasUsableKey = settings ? hasUsableKeyFor(settings) : false
+  const onboarding = settings ? { ...ONBOARDING_DEFAULTS, ...(settings.onboarding ?? {}) } : ONBOARDING_DEFAULTS
 
   const saveState = activeTab
     ? activeTab.loading
@@ -1805,6 +1948,108 @@ export default function App(): React.JSX.Element {
       setCreateRequest((current) => (current?.nonce === request.nonce ? null : current))
     }, 700)
   }, [])
+
+  const handleEditorContext = useCallback((snapshot: EditorContextSnapshot) => {
+    setEditorContext(snapshot)
+  }, [])
+
+  const handleSettingsSaved = useCallback(
+    (updated: AppSettings) => {
+      settingsRef.current = updated
+      setSettings(updated)
+      if (hasUsableKeyFor(updated)) markOnboarding({ model: true })
+    },
+    [markOnboarding]
+  )
+
+  const focusComposer = useCallback(() => {
+    window.setTimeout(() => {
+      document.querySelector<HTMLTextAreaElement>('textarea[aria-label="给协作者的消息"]')?.focus()
+    }, 160)
+  }, [])
+
+  const handleOpenGuide = useCallback(() => {
+    setGuideOpen(true)
+    const current = settingsRef.current
+    if (current?.onboarding?.dismissed) markOnboarding({ dismissed: false })
+    if (!projectRef.current) {
+      pushToast('打开创作空间后，工作区会显示五步起步引导。', 'info')
+    }
+  }, [markOnboarding, pushToast])
+
+  const handleDismissGuide = useCallback(() => {
+    setGuideOpen(false)
+    markOnboarding({ dismissed: true })
+    pushToast('已收起起步引导，可在命令面板中重新打开。', 'info')
+  }, [markOnboarding, pushToast])
+
+  const handleGoStep = useCallback(
+    (step: 'workspace' | 'write' | 'model' | 'chat' | 'review') => {
+      if (step === 'workspace') {
+        if (!projectRef.current) handleOpenFolder()
+        return
+      }
+      if (step === 'write') {
+        if (!activePathRef.current) {
+          requestCreateEntry('file')
+          return
+        }
+        setSidebarOpen(true)
+        window.setTimeout(() => {
+          document.querySelector<HTMLElement>('.wl-stage .cm-content')?.focus()
+        }, 120)
+        return
+      }
+      if (step === 'model') {
+        setSettingsOpen(true)
+        return
+      }
+      if (step === 'chat') {
+        setAgentOpen(true)
+        focusComposer()
+        return
+      }
+      let pendingProposal: { sessionId: string } | null = null
+      for (const session of sessionsRef.current) {
+        for (const message of session.messages) {
+          if (message.proposals?.some((item) => item.status === 'pending' || item.status === 'conflict')) {
+            pendingProposal = { sessionId: session.id }
+            break
+          }
+        }
+        if (pendingProposal) break
+      }
+      if (pendingProposal) {
+        if (streamingRef.current) {
+          pushToast('协作者正在生成回复，提案出现后即可审阅。', 'info')
+          return
+        }
+        handleSelectSession(pendingProposal.sessionId)
+        setAgentOpen(true)
+        window.setTimeout(() => {
+          document.querySelector<HTMLElement>('.msg-proposals')?.scrollIntoView({
+            block: 'center',
+            behavior: 'smooth'
+          })
+        }, 180)
+        pushToast('已定位到待确认的提案，请比较差异后选择采纳或放弃。', 'info')
+        return
+      }
+      const current = settingsRef.current
+      if (!current || !hasUsableKeyFor(current)) {
+        setSettingsOpen(true)
+        pushToast('先连接模型，协作者才能生成提案。', 'info')
+        return
+      }
+      if (streamingRef.current) {
+        pushToast('协作者正在生成回复，请稍候。', 'info')
+        return
+      }
+      setAgentOpen(true)
+      void handleSend('请先阅读项目总览，然后提出一条具体、可审阅的修改提案，等我确认后再写入。')
+    },
+    [focusComposer, handleOpenFolder, handleSelectSession, handleSend, pushToast, requestCreateEntry]
+  )
 
   const commands = useMemo<PaletteCommand[]>(() => {
     if (!project) return []
@@ -1894,6 +2139,13 @@ export default function App(): React.JSX.Element {
         run: () => setSettingsOpen(true)
       },
       {
+        id: 'open-guide',
+        label: '打开新手引导',
+        hint: '五步完成第一次创作流程',
+        icon: <Compass size={14} />,
+        run: handleOpenGuide
+      },
+      {
         id: 'play-ident',
         label: '播放品牌片头',
         hint: 'MotionHarness 动效 · 00:05',
@@ -1904,6 +2156,7 @@ export default function App(): React.JSX.Element {
   }, [
     agentOpen,
     handleCreateSample,
+    handleOpenGuide,
     handleOpenFolder,
     handleRefresh,
     handleToggleTheme,
@@ -1918,28 +2171,9 @@ export default function App(): React.JSX.Element {
   if (boot === 'loading') {
     return (
       <MotionConfig reducedMotion="user">
-        <div className="wl-splash" role="status" aria-live="polite">
-          <div className="wl-splash-frame">
-            <span className="ef-eyebrow">WORLDLOOM / LOCAL-FIRST NARRATIVE AGENT</span>
-            <div className="wl-splash-title">
-              <span>织界</span>
-              <span className="wl-splash-en">WORLDLOOM</span>
-            </div>
-            <p className="wl-splash-copy">正在整理工作台与稿件…</p>
-            <div className="wl-splash-track" aria-hidden="true">
-              <motion.span
-                className="wl-splash-bar"
-                initial={{ x: '-100%' }}
-                animate={{ x: '260%' }}
-                transition={{ duration: 1.15, repeat: Infinity, ease: [0.65, 0, 0.35, 1] }}
-              />
-            </div>
-          </div>
-          <span className="wl-splash-corner mono" aria-hidden="true">
-            SYS / BOOT
-          </span>
-        </div>
+        <div className="wl-boot-stage" aria-hidden="true" />
         <WindowControls tone="command" />
+        <BootSplash visible={splashVisible} ready={false} />
       </MotionConfig>
     )
   }
@@ -1967,7 +2201,7 @@ export default function App(): React.JSX.Element {
       open={settingsOpen}
       settings={settings}
       onClose={() => setSettingsOpen(false)}
-      onSaved={(updated) => setSettings(updated)}
+      onSaved={handleSettingsSaved}
     />
   )
   const brandIdent = <BrandIdent open={identOpen} onClose={() => setIdentOpen(false)} />
@@ -1976,8 +2210,8 @@ export default function App(): React.JSX.Element {
     return (
       <MotionConfig reducedMotion="user">
         <div className="wl-app is-welcome">
-          <WindowControls tone="paper" />
           <WelcomeScreen
+            key={splashVisible ? 'welcome-booting' : 'welcome-ready'}
             recentProjects={recentProjects}
             version={version}
             busy={busy !== null}
@@ -1986,11 +2220,14 @@ export default function App(): React.JSX.Element {
             onOpenRecent={handleOpenRecent}
             onOpenSettings={() => setSettingsOpen(true)}
             onPlayIdent={() => setIdentOpen(true)}
+            onOpenGuide={handleOpenGuide}
           />
           {settingsDialog}
           {brandIdent}
           {toastsLayer}
         </div>
+        <WindowControls tone={splashVisible ? 'command' : 'paper'} />
+        <BootSplash visible={splashVisible} ready />
       </MotionConfig>
     )
   }
@@ -2083,8 +2320,6 @@ export default function App(): React.JSX.Element {
             </button>
           </div>
         </header>
-        <WindowControls tone="command" />
-
         <div className="wl-body">
           {sidebarOpen && (
             <>
@@ -2101,6 +2336,7 @@ export default function App(): React.JSX.Element {
                   onRefresh={handleRefresh}
                   onCreate={handleCreate}
                   onRename={handleRename}
+                  onMove={handleMove}
                   onDelete={handleDelete}
                 />
               </aside>
@@ -2131,6 +2367,7 @@ export default function App(): React.JSX.Element {
               onClose={handleCloseTab}
               onActivate={handleActivate}
               onResolveConflict={handleResolveConflict}
+              onContextChange={handleEditorContext}
             />
           </main>
 
@@ -2156,6 +2393,7 @@ export default function App(): React.JSX.Element {
                   modelLabel={modelLabel}
                   hasApiKey={hasUsableKey}
                   activeFile={activeFile}
+                  editorContext={editorContext}
                   contextFiles={contextFiles}
                   projectFiles={projectFiles}
                   sessions={sessions}
@@ -2216,7 +2454,7 @@ export default function App(): React.JSX.Element {
               <span className="wl-status-model">{modelLabel}</span>
             </span>
             <span className="wl-status-sep" aria-hidden="true" />
-            <span className="mono wl-status-ver">v{version || '0.1.0'}</span>
+            <span className="mono wl-status-ver">v{version || '0.3.0'}</span>
           </div>
         </footer>
 
@@ -2371,10 +2609,22 @@ export default function App(): React.JSX.Element {
           )}
         </Modal>
 
+        {!onboarding.dismissed && (
+          <GuidedChecklist
+            progress={onboarding}
+            open={guideOpen}
+            onOpenChange={setGuideOpen}
+            onDismiss={handleDismissGuide}
+            onGoStep={handleGoStep}
+          />
+        )}
+
         {settingsDialog}
         {brandIdent}
         {toastsLayer}
       </div>
+      <WindowControls tone="command" />
+      <BootSplash visible={splashVisible} ready />
     </MotionConfig>
   )
 }

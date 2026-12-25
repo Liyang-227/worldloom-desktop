@@ -22,7 +22,11 @@
 .wl-welcome .wl-tribar {
   flex: none;
   width: 100%;
+}
+.wl-welcome .wl-tribar i {
+  display: block;
   transform-origin: 0 50%;
+  will-change: transform;
 }
 
 /* ── topbar ──────────────────────────────────────────────── */
@@ -164,6 +168,10 @@
   font-variation-settings: 'wdth' 125;
   color: var(--ink);
   white-space: nowrap;
+}
+.wl-welcome .wl-wm-l {
+  display: inline-block;
+  will-change: transform, opacity;
 }
 .wl-welcome .wl-wordmark-row {
   display: flex;
@@ -313,6 +321,46 @@
   text-decoration-color: var(--ink);
 }
 .wl-welcome .wl-setlink:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+/* Ghost companion to 模型设置: same text link, but boxed like a quiet keycap. */
+.wl-welcome .wl-guide-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 2px;
+  height: 28px;
+  padding: 0 9px 0 7px;
+  border: 1px solid var(--rule-strong);
+  background: transparent;
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%);
+  transition:
+    color 140ms linear,
+    border-color 140ms linear,
+    background-color 140ms linear;
+}
+.wl-welcome .wl-guide-link svg {
+  flex: none;
+}
+.wl-welcome .wl-guide-link:hover:not(:disabled),
+.wl-welcome .wl-guide-link:focus-visible {
+  border-color: var(--ink);
+  background: var(--panel);
+  color: var(--ink);
+}
+.wl-welcome .wl-guide-link:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+.wl-welcome .wl-guide-link:disabled {
   opacity: 0.42;
   cursor: not-allowed;
 }
@@ -530,10 +578,19 @@
   object-fit: contain;
   opacity: 0;
   pointer-events: none;
+  transform: scale(1.035);
   transition: opacity 220ms linear;
 }
 .wl-welcome .wl-art-img.is-loaded {
   opacity: 1;
+  transform: none;
+}
+/* Parallax plate: the pointer offset springs into a few pixels of drift on
+   this wrapper (the image itself only handles the load fade). */
+.wl-welcome .wl-art-shift {
+  position: absolute;
+  inset: 0;
+  will-change: transform;
 }
 .wl-welcome .wl-loom {
   position: absolute;
@@ -617,6 +674,7 @@
   line-height: 1;
   letter-spacing: 0.18em;
   white-space: nowrap;
+  will-change: transform;
 }
 .wl-welcome .wl-art-label-sq {
   flex: none;
@@ -732,12 +790,33 @@
   list-style: none;
 }
 .wl-welcome .wl-flow-item {
+  position: relative;
   display: flex;
   align-items: flex-start;
   gap: 12px;
   min-width: 0;
   padding: clamp(12px, 1.8vh, 18px) clamp(14px, 1.8vw, 28px);
   border-left: 1px solid var(--rule);
+  transition: background-color 180ms linear;
+}
+/* Signal trace along the top edge of the hovered column. */
+.wl-welcome .wl-flow-item::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -1px;
+  height: 2px;
+  background: var(--signal);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  transition: transform 220ms var(--snap);
+}
+.wl-welcome .wl-flow-item:hover::before {
+  transform: scaleX(1);
+}
+.wl-welcome .wl-flow-item:hover {
+  background: color-mix(in srgb, var(--ink) 3.5%, transparent);
 }
 .wl-welcome .wl-flow-item:first-child {
   padding-left: 0;
@@ -775,12 +854,21 @@
   color: var(--ink);
 }
 .wl-welcome .wl-flow-en {
+  margin: -2px -5px;
+  padding: 2px 5px;
   font-size: 9px;
   font-weight: 650;
   letter-spacing: 0.16em;
   color: var(--ink-3);
   font-stretch: 125%;
   font-variation-settings: 'wdth' 125;
+  transition:
+    color 160ms linear,
+    background-color 160ms linear;
+}
+.wl-welcome .wl-flow-item:hover .wl-flow-en {
+  background: var(--signal);
+  color: var(--ink);
 }
 .wl-welcome .wl-flow-desc {
   margin: 0;
@@ -809,5 +897,8 @@
   }
   .wl-welcome .wl-flow-item:first-child {
     border-top: 0;
+  }
+  .wl-welcome .wl-flow-item:first-child::before {
+    top: 0;
   }
 }

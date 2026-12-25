@@ -5,6 +5,7 @@ import type {
   AgentSettings,
   AppSettings,
   ChatSession,
+  OnboardingProgress,
   RecentProject,
   SettingsPatch,
   ThemePreference
@@ -87,6 +88,13 @@ interface PersistedAgentSettings {
 interface PersistedSettings {
   theme: ThemePreference
   agent: PersistedAgentSettings
+  onboarding: OnboardingProgress
+}
+
+const ONBOARDING_KEYS: readonly (keyof OnboardingProgress)[] = ['dismissed', 'workspace', 'write', 'model', 'chat', 'review']
+
+function defaultOnboarding(): OnboardingProgress {
+  return { dismissed: false, workspace: false, write: false, model: false, chat: false, review: false }
 }
 
 export interface SettingsStoreOptions {
@@ -132,7 +140,8 @@ export class SettingsStore {
         baseUrl: DEFAULT_AGENT_BASE_URL,
         model: DEFAULT_AGENT_MODEL,
         temperature: DEFAULT_AGENT_TEMPERATURE
-      }
+      },
+      onboarding: defaultOnboarding()
     }
   }
 
@@ -163,6 +172,12 @@ export class SettingsStore {
         result.agent.apiKeyEncrypted = agent.apiKeyEncrypted
       }
     }
+    if (isRecord(raw.onboarding)) {
+      for (const key of ONBOARDING_KEYS) {
+        const value = raw.onboarding[key]
+        if (typeof value === 'boolean') result.onboarding[key] = value
+      }
+    }
     return result
   }
 
@@ -174,7 +189,7 @@ export class SettingsStore {
       temperature: this.data.agent.temperature,
       hasApiKey: this.hasApiKey()
     }
-    return { theme: this.data.theme, agent }
+    return { theme: this.data.theme, agent, onboarding: { ...this.data.onboarding } }
   }
 
   /** True only when the key can be (or is already) stored safely. */
@@ -221,7 +236,8 @@ export class SettingsStore {
     if (!isRecord(patch)) throw new Error('设置内容格式无效。')
     const next: PersistedSettings = {
       theme: this.data.theme,
-      agent: { ...this.data.agent }
+      agent: { ...this.data.agent },
+      onboarding: { ...this.data.onboarding }
     }
 
     let keyOp: 'keep' | 'clear' | 'set' = 'keep'
@@ -271,6 +287,17 @@ export class SettingsStore {
         } else {
           throw new Error('API 密钥格式无效。')
         }
+      }
+    }
+
+    const onboarding = patch.onboarding as unknown
+    if (onboarding !== undefined) {
+      if (!isRecord(onboarding)) throw new Error('引导进度格式无效。')
+      for (const key of ONBOARDING_KEYS) {
+        const value = onboarding[key]
+        if (value === undefined) continue
+        if (typeof value !== 'boolean') throw new Error(`引导进度字段 ${key} 必须是布尔值。`)
+        next.onboarding[key] = value
       }
     }
 

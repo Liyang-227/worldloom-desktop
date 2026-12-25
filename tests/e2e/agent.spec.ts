@@ -78,7 +78,15 @@ test('agent tool loop: read_file → propose_file create → pending proposal �
     expect(request.headers.authorization).toBe('Bearer sk-e2e-mock-key')
     const body = request.body as { model: string; tools: { function: { name: string } }[]; messages: { role: string }[] }
     expect(body.model).toBe('mock-weaver')
-    expect(body.tools.map((tool) => tool.function.name)).toEqual(['list_files', 'read_file', 'search_project', 'propose_file'])
+    expect(body.tools.map((tool) => tool.function.name)).toEqual([
+      'list_files',
+      'read_file',
+      'search_project',
+      'find_files',
+      'get_editor_context',
+      'propose_file',
+      'propose_edit'
+    ])
   }
   const second = mock.chatRequests[1].body as { messages: { role: string; tool_call_id?: string }[] }
   const third = mock.chatRequests[2].body as { messages: { role: string; tool_call_id?: string }[] }

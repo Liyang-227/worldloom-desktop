@@ -30,6 +30,12 @@
 
 /* ---------------------------------- splash --------------------------------- */
 
+.wl-boot-stage {
+  position: fixed;
+  inset: 0;
+  background: var(--command);
+}
+
 .wl-splash {
   position: relative;
   display: flex;

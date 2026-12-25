@@ -6,9 +6,27 @@ import type {
   MouseEvent as ReactMouseEvent
 } from 'react'
 import { createPortal } from 'react-dom'
-import { Activity, Check, Eraser, Eye, EyeOff, TriangleAlert, X } from 'lucide-react'
+import {
+  Activity,
+  Check,
+  Eraser,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  RefreshCw,
+  TriangleAlert,
+  X
+} from 'lucide-react'
 import { useReducedMotion } from 'motion/react'
 import type { AppSettings, SettingsPatch, ThemePreference } from '@shared/types'
+import {
+  CUSTOM_PROVIDER_ID,
+  PROVIDERS,
+  detectProviderId,
+  mergeModelSuggestions,
+  providerById
+} from '@shared/providers'
+import type { ProviderId } from '@shared/providers'
 import './settings.css'
 
 export interface SettingsDialogProps {
@@ -18,27 +36,14 @@ export interface SettingsDialogProps {
   onSaved: (settings: AppSettings) => void
 }
 
-type PresetId = 'deepseek' | 'openai' | 'ollama' | 'custom'
+/** Upper bound for one /models response so a huge gateway cannot flood the list. */
+const REMOTE_MODEL_LIMIT = 200
 
-interface Preset {
-  id: PresetId
-  label: string
-  baseUrl: string | null
-  model: string | null
-}
-
-const PRESETS: readonly Preset[] = [
-  { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat' },
-  { id: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1-mini' },
-  {
-    id: 'ollama',
-    label: '本地 Ollama',
-    baseUrl: 'http://127.0.0.1:11434/v1',
-    model: 'qwen3:8b'
-  },
-  // 自定义 keeps whatever the user has already typed.
-  { id: 'custom', label: '自定义', baseUrl: null, model: null }
-]
+type FetchState =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { status: 'ok'; count: number }
+  | { status: 'error'; text: string }
 
 const THEME_ORDER: readonly ThemePreference[] = ['light', 'dark', 'system']
 
@@ -52,7 +57,7 @@ const FOCUSABLE_SELECTOR = 'a[href], area[href], button, input, select, textarea
 
 const BASE_URL_REQUIRED = '请填写接口地址，例如 https://api.deepseek.com。'
 const BASE_URL_INVALID = '接口地址需要是以 http:// 或 https:// 开头的完整网址。'
-const MODEL_REQUIRED = '请填写模型名称，例如 deepseek-chat。'
+const MODEL_REQUIRED = '请填写模型名称，例如 deepseek-flash。'
 
 interface FieldErrors {
   baseUrl?: string
@@ -88,20 +93,24 @@ function validateForm(baseUrl: string, model: string): FieldErrors {
   return errors
 }
 
-function detectPreset(baseUrl: string, model: string): PresetId {
-  const url = baseUrl.trim()
-  const name = model.trim()
-  const match = PRESETS.find(
-    (preset) => preset.baseUrl !== null && preset.baseUrl === url && preset.model === name
-  )
-  return match ? match.id : 'custom'
-}
-
 /** Error messages never include the API key: only the thrown message or a fallback. */
 function describeError(error: unknown, fallback: string): string {
   if (error instanceof Error && error.message.trim()) return error.message.trim()
   if (typeof error === 'string' && error.trim()) return error.trim()
   return fallback
+}
+
+/** Mask any accidental echo of a typed secret before a message reaches the UI. */
+function maskSecret(text: string, secret: string): string {
+  const clean = secret.trim()
+  if (clean.length < 4) return text
+  return text.split(clean).join('••••••')
+}
+
+/** Human label for whether the active provider needs a key. */
+function providerKeyLabel(preset: { id: ProviderId; requiresKey: boolean }): string {
+  if (preset.requiresKey) return '需要 API Key'
+  return preset.id === CUSTOM_PROVIDER_ID ? 'API Key 可选' : '无需 API Key'
 }
 
 function formatLatency(latencyMs: number | undefined): string {
@@ -150,6 +159,13 @@ export function SettingsDialog({
   const [notice, setNotice] = useState<Notice | null>(null)
   const [testing, setTesting] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [remoteModels, setRemoteModels] = useState<string[]>([])
+  const [fetchState, setFetchState] = useState<FetchState>({ status: 'idle' })
+  // Selected provider tile. Auto-detected from the URL when it changes, but an
+  // explicit click on 自定义 stays selected while the current values are kept.
+  const [providerId, setProviderId] = useState<ProviderId>(() =>
+    detectProviderId(settings.agent.baseUrl, settings.agent.model)
+  )
 
   const panelRef = useRef<HTMLDivElement>(null)
   const baseUrlRef = useRef<HTMLInputElement>(null)
@@ -161,6 +177,7 @@ export function SettingsDialog({
   })
   const restoreRef = useRef<HTMLElement | null>(null)
   const testSeqRef = useRef(0)
+  const fetchSeqRef = useRef(0)
   const onCloseRef = useRef(onClose)
   const savingRef = useRef(saving)
   onCloseRef.current = onClose
@@ -196,6 +213,10 @@ export function SettingsDialog({
     setNotice(null)
     setTesting(false)
     setSaving(false)
+    fetchSeqRef.current += 1
+    setProviderId(detectProviderId(settings.agent.baseUrl, settings.agent.model))
+    setRemoteModels([])
+    setFetchState({ status: 'idle' })
     // Intentionally only reacts to `open`; see comment above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
@@ -288,7 +309,10 @@ export function SettingsDialog({
     return () => document.removeEventListener('keydown', onKeyDown, true)
   }, [mounted, phase])
 
-  const presetId = detectPreset(baseUrl, model)
+  const activeProvider = providerById(providerId)
+  const suggestions = mergeModelSuggestions(providerId, remoteModels)
+  const fetching = fetchState.status === 'loading'
+  const modelTrimmed = model.trim()
   const hasSavedKey = settings.agent.hasApiKey
   const trimmedKey = apiKey.trim()
 
@@ -330,6 +354,12 @@ export function SettingsDialog({
     setTesting(false)
   }
 
+  const resetFetch = (): void => {
+    fetchSeqRef.current += 1
+    setRemoteModels([])
+    setFetchState({ status: 'idle' })
+  }
+
   const clearFeedback = (): void => {
     setNotice(null)
     setErrors((prev) => (prev.baseUrl || prev.model ? {} : prev))
@@ -338,6 +368,9 @@ export function SettingsDialog({
 
   const handleBaseUrlChange = (value: string): void => {
     setBaseUrl(value)
+    setProviderId(detectProviderId(value, model))
+    // A list fetched for another endpoint would be misleading; drop it.
+    resetFetch()
     clearFeedback()
   }
 
@@ -361,16 +394,121 @@ export function SettingsDialog({
     }))
   }
 
-  const applyPreset = (id: PresetId): void => {
+  const applyProvider = (id: ProviderId): void => {
     if (saving) return
-    const preset = PRESETS.find((item) => item.id === id)
-    // 自定义 keeps the current baseUrl/model and never touches the key.
-    if (!preset || preset.baseUrl === null || preset.model === null) return
+    // 自定义 keeps the current baseUrl/model; only the tile selection changes.
+    // The key fields and any fetched model list are never touched either.
+    if (id === CUSTOM_PROVIDER_ID) {
+      setProviderId(id)
+      return
+    }
+    const preset = providerById(id)
+    if (!preset.baseUrl || !preset.defaultModel) return
+    setProviderId(id)
     setBaseUrl(preset.baseUrl)
-    setModel(preset.model)
+    setModel(preset.defaultModel)
     setErrors((prev) => (prev.baseUrl || prev.model ? {} : prev))
     setNotice(null)
+    resetFetch()
     invalidateTest()
+  }
+
+  const pickModel = (id: string): void => {
+    if (saving) return
+    setModel(id)
+    clearFeedback()
+  }
+
+  const handleOpenKeyUrl = (url: string | undefined): void => {
+    if (!url) return
+    try {
+      void window.worldloom.app.openExternal(url).catch(() => undefined)
+    } catch {
+      // Opening the browser is a convenience; it must never break the form.
+    }
+  }
+
+  const handleFetchModels = async (): Promise<void> => {
+    if (fetching || saving) return
+    const trimmedBase = baseUrl.trim()
+    if (!trimmedBase || !isValidHttpUrl(trimmedBase)) {
+      setErrors((prev) => ({
+        ...prev,
+        baseUrl: trimmedBase === '' ? BASE_URL_REQUIRED : BASE_URL_INVALID
+      }))
+      baseUrlRef.current?.focus()
+      setFetchState({
+        status: 'error',
+        text: '请先填写有效的接口地址，再获取模型列表。'
+      })
+      return
+    }
+
+    setErrors((prev) => (prev.baseUrl ? { ...prev, baseUrl: undefined } : prev))
+    setFetchState({ status: 'loading' })
+    const requestId = fetchSeqRef.current + 1
+    fetchSeqRef.current = requestId
+
+    // Same key resolution as test/save: untouched → omitted (stored key),
+    // typed → string, cleared → null.
+    const keyPart = pendingClear
+      ? { apiKey: null }
+      : keyTouched
+        ? { apiKey: trimmedKey || null }
+        : {}
+
+    try {
+      const agent = window.worldloom?.agent
+      if (!agent || typeof agent.listModels !== 'function') {
+        if (requestId !== fetchSeqRef.current) return
+        setRemoteModels([])
+        setFetchState({
+          status: 'error',
+          text: '当前客户端还不支持读取模型列表，请直接填写模型名称。'
+        })
+        return
+      }
+      const result = await agent.listModels({ baseUrl: trimmedBase, ...keyPart })
+      if (requestId !== fetchSeqRef.current) return
+      const rawModels: unknown = result?.models
+      const ids = Array.isArray(rawModels)
+        ? rawModels
+            .filter((item): item is string => typeof item === 'string')
+            .map((item) => item.trim())
+            .filter((item) => item !== '')
+        : []
+      const unique = Array.from(new Set(ids)).slice(0, REMOTE_MODEL_LIMIT)
+      if (result?.ok && unique.length > 0) {
+        setRemoteModels(unique)
+        setFetchState({ status: 'ok', count: unique.length })
+        return
+      }
+      setRemoteModels([])
+      if (result?.ok) {
+        setFetchState({
+          status: 'error',
+          text: '接口没有返回可用模型，请手动填写模型名称。'
+        })
+        return
+      }
+      // The backend already returns complete, readable sentences
+      // ("获取模型列表失败：…" / "尚未配置 API 密钥：…"), so show them verbatim.
+      const reason =
+        typeof result?.message === 'string' && result.message.trim()
+          ? maskSecret(result.message.trim(), trimmedKey)
+          : '获取模型失败：请检查接口地址、密钥，以及该服务是否支持 /models。'
+      setFetchState({ status: 'error', text: reason })
+    } catch (error) {
+      if (requestId !== fetchSeqRef.current) return
+      setRemoteModels([])
+      setFetchState({
+        status: 'error',
+        text: `获取模型失败：${maskSecret(
+          describeError(error, '请检查网络与接口地址后重试'),
+          trimmedKey
+        )}`
+      })
+    }
   }
 
   const handleKeyChange = (value: string): void => {
@@ -471,7 +609,7 @@ export function SettingsDialog({
       if (requestId !== testSeqRef.current) return
       setTesting(false)
       const latency = formatLatency(result.latencyMs)
-      const message = stripConnectionVerdict(result.message)
+      const message = maskSecret(stripConnectionVerdict(result.message), trimmedKey)
       if (result.ok) {
         setNotice({
           kind: 'ok',
@@ -488,7 +626,10 @@ export function SettingsDialog({
       setTesting(false)
       setNotice({
         kind: 'error',
-        text: `连接测试没有完成：${describeError(error, '请检查网络与接口地址后重试')}。`
+        text: `连接测试没有完成：${maskSecret(
+          describeError(error, '请检查网络与接口地址后重试'),
+          trimmedKey
+        )}。`
       })
     }
   }
@@ -508,6 +649,9 @@ export function SettingsDialog({
     setSaving(true)
     // A late test result must not overwrite the save flow.
     invalidateTest()
+    // A late /models result must not change the form while it is being saved.
+    fetchSeqRef.current += 1
+    setFetchState((prev) => (prev.status === 'loading' ? { status: 'idle' } : prev))
 
     const agentPatch: NonNullable<SettingsPatch['agent']> = {
       baseUrl: baseUrl.trim(),
@@ -601,27 +745,60 @@ export function SettingsDialog({
               </p>
 
               <div className="stg-presets" role="group" aria-label="模型服务预设">
-                {PRESETS.map((preset) => {
-                  const active = presetId === preset.id
+                {PROVIDERS.map((preset) => {
+                  const active = providerId === preset.id
                   return (
                     <button
                       key={preset.id}
                       type="button"
-                      className={`stg-chip${active ? ' is-active' : ''}`}
+                      className={`stg-prov${active ? ' is-active' : ''}`}
                       aria-pressed={active}
                       disabled={saving}
                       title={
-                        preset.id === 'custom'
+                        preset.id === CUSTOM_PROVIDER_ID
                           ? '保留当前填写的接口地址与模型'
-                          : `填入 ${preset.baseUrl} / ${preset.model}`
+                          : `填入 ${preset.baseUrl} / ${preset.defaultModel}`
                       }
-                      onClick={() => applyPreset(preset.id)}
+                      onClick={() => applyProvider(preset.id)}
                     >
-                      {active && <Check size={11} strokeWidth={3} aria-hidden="true" />}
-                      <span>{preset.label}</span>
+                      <span className="stg-prov-top">
+                        <span className="stg-prov-name">{preset.name}</span>
+                        <span className="stg-prov-mark" aria-hidden="true">
+                          {active && <Check size={10} strokeWidth={3.2} />}
+                        </span>
+                      </span>
+                      <span className="stg-prov-latin" aria-hidden="true">
+                        {preset.latin}
+                      </span>
                     </button>
                   )
                 })}
+              </div>
+
+              <div className="stg-prov-info" aria-live="polite">
+                <p className="stg-prov-hint">
+                  <span className="stg-prov-hint-sq" aria-hidden="true" />
+                  <span>{activeProvider.hint}</span>
+                </p>
+                <div className="stg-prov-meta">
+                  <span
+                    className={`stg-prov-key${activeProvider.requiresKey ? ' is-required' : ''}`}
+                  >
+                    {providerKeyLabel(activeProvider)}
+                  </span>
+                  {activeProvider.keyUrl && (
+                    <button
+                      type="button"
+                      className="stg-linkbtn"
+                      disabled={saving}
+                      title={`在浏览器打开 ${activeProvider.keyUrl}`}
+                      onClick={() => handleOpenKeyUrl(activeProvider.keyUrl)}
+                    >
+                      <span>{activeProvider.requiresKey ? '获取 API Key' : '安装 Ollama'}</span>
+                      <ExternalLink size={11} strokeWidth={2} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="stg-grid-fields">
@@ -639,7 +816,7 @@ export function SettingsDialog({
                     autoComplete="off"
                     autoCapitalize="off"
                     spellCheck={false}
-                    placeholder="https://api.deepseek.com"
+                    placeholder={activeProvider.baseUrl || 'https://api.example.com/v1'}
                     value={baseUrl}
                     disabled={saving}
                     aria-required="true"
@@ -655,28 +832,41 @@ export function SettingsDialog({
                   )}
                 </div>
 
-                <div className="stg-field">
+                <div className="stg-field stg-field-model">
                   <label className="stg-label" htmlFor={modelId}>
                     模型 <span className="stg-req" aria-hidden="true">*</span>
                     <span className="sr-only">（必填）</span>
                   </label>
-                  <input
-                    ref={modelRef}
-                    id={modelId}
-                    className={`field stg-input${errors.model ? ' is-invalid' : ''}`}
-                    type="text"
-                    autoComplete="off"
-                    autoCapitalize="off"
-                    spellCheck={false}
-                    placeholder="deepseek-chat"
-                    value={model}
-                    disabled={saving}
-                    aria-required="true"
-                    aria-invalid={errors.model ? true : undefined}
-                    aria-describedby={errors.model ? modelErrorId : undefined}
-                    onChange={(event) => handleModelChange(event.target.value)}
-                    onBlur={handleModelBlur}
-                  />
+                  <div className="stg-model-row">
+                    <input
+                      ref={modelRef}
+                      id={modelId}
+                      className={`field stg-input${errors.model ? ' is-invalid' : ''}`}
+                      type="text"
+                      autoComplete="off"
+                      autoCapitalize="off"
+                      spellCheck={false}
+                      placeholder={activeProvider.defaultModel || '模型名称'}
+                      value={model}
+                      disabled={saving}
+                      aria-required="true"
+                      aria-invalid={errors.model ? true : undefined}
+                      aria-describedby={errors.model ? modelErrorId : undefined}
+                      onChange={(event) => handleModelChange(event.target.value)}
+                      onBlur={handleModelBlur}
+                    />
+                    <button
+                      type="button"
+                      className={`stg-fetch-btn${fetching ? ' is-busy' : ''}`}
+                      disabled={fetching || saving}
+                      aria-busy={fetching || undefined}
+                      title="从接口读取可用模型列表"
+                      onClick={() => void handleFetchModels()}
+                    >
+                      <RefreshCw size={12} strokeWidth={2} aria-hidden="true" />
+                      <span>{fetching ? '获取中…' : '获取模型'}</span>
+                    </button>
+                  </div>
                   {errors.model && (
                     <p id={modelErrorId} className="stg-error" role="alert">
                       {errors.model}
@@ -684,6 +874,82 @@ export function SettingsDialog({
                   )}
                 </div>
               </div>
+
+              {(suggestions.length > 0 || fetchState.status !== 'idle') && (
+                <div className="stg-model-box">
+                  {suggestions.length > 0 && (
+                    <div className="stg-model-head">
+                      <p className="stg-model-title">
+                        <span className="stg-model-sq" aria-hidden="true" />
+                        建议模型
+                        <span className="stg-model-count num">
+                          {String(suggestions.length).padStart(2, '0')}
+                        </span>
+                        <span className="sr-only">共 {suggestions.length} 个模型</span>
+                      </p>
+                      <p className="stg-model-meta">
+                        {remoteModels.length > 0
+                          ? `远程 ${remoteModels.length} 个 · 预设 ${activeProvider.models.length} 个`
+                          : '点击即可填入模型输入框'}
+                      </p>
+                    </div>
+                  )}
+                  {suggestions.length > 0 && (
+                    <ul className="stg-model-list" aria-label="模型建议列表">
+                      {suggestions.map((item) => {
+                        const current = item.id === modelTrimmed
+                        return (
+                          <li key={item.id}>
+                            <button
+                              type="button"
+                              className={`stg-model-item${current ? ' is-current' : ''}`}
+                              aria-pressed={current}
+                              disabled={saving}
+                              title={
+                                item.label !== item.id ? `${item.id} · ${item.label}` : item.id
+                              }
+                              onClick={() => pickModel(item.id)}
+                            >
+                              <span className="stg-model-id">{item.id}</span>
+                              {item.label !== item.id && (
+                                <span className="stg-model-desc">{item.label}</span>
+                              )}
+                              {current && (
+                                <Check
+                                  className="stg-model-check"
+                                  size={10}
+                                  strokeWidth={3.2}
+                                  aria-hidden="true"
+                                />
+                              )}
+                            </button>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  )}
+                  <div className="stg-model-foot" aria-live="polite">
+                    {fetchState.status === 'loading' && (
+                      <p className="stg-model-status">
+                        <span className="stg-model-sq" aria-hidden="true" />
+                        正在从接口读取模型列表…
+                      </p>
+                    )}
+                    {fetchState.status === 'ok' && (
+                      <p className="stg-model-status is-ok">
+                        <Check size={11} strokeWidth={2.5} aria-hidden="true" />
+                        已获取 {fetchState.count} 个远程模型，已合并到上方建议。
+                      </p>
+                    )}
+                    {fetchState.status === 'error' && (
+                      <p className="stg-model-status is-error" role="alert">
+                        <TriangleAlert size={11} strokeWidth={2} aria-hidden="true" />
+                        <span>{fetchState.text}</span>
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
 
               <div className="stg-field stg-field-key">
                 <div className="stg-label-row">

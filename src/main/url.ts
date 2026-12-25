@@ -6,7 +6,7 @@
 const DEFAULT_BASE_PATH = '/v1'
 
 export const DEFAULT_AGENT_BASE_URL = 'https://api.deepseek.com'
-export const DEFAULT_AGENT_MODEL = 'deepseek-chat'
+export const DEFAULT_AGENT_MODEL = 'deepseek-flash'
 export const DEFAULT_AGENT_TEMPERATURE = 0.7
 
 /**

@@ -1,0 +1,627 @@
+/* GuidedChecklist — bottom-docked onboarding rail.
+   Floats over the editor column (App positions the panes); all selectors are
+   scoped under .wl-guide so it never leaks into the rest of the workbench. */
+
+.wl-guide {
+  /* Pin the accent pair so the rail reads as the same yellow-on-ink plate in
+     both themes (the yellow fill always carries ink text). */
+  --wl-guide-signal: #ecff3a;
+  --wl-guide-signal-ink: #161616;
+  --wl-guide-cut: 8px;
+
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--status-height, 28px) + 10px);
+  z-index: 90;
+  width: min(720px, calc(100vw - 24px));
+  transform: translateX(-50%);
+  pointer-events: none;
+  container-type: inline-size;
+  transition:
+    left 240ms var(--snap),
+    width 240ms var(--snap);
+}
+
+.wl-guide-card {
+  pointer-events: auto;
+  border: 1px solid var(--ink);
+  background: var(--paper);
+  box-shadow: 0 22px 44px -28px rgba(0, 0, 0, 0.55);
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% calc(100% - var(--wl-guide-cut)),
+    calc(100% - var(--wl-guide-cut)) 100%,
+    0 100%
+  );
+}
+
+/* Dock the rail below the editor instead of covering the last lines of the
+   manuscript. GuidedChecklist publishes its measured height as
+   --wl-guide-reserve; the fallback is 0px while the guide is absent. */
+.wl-app .wl-stage {
+  padding-bottom: var(--wl-guide-reserve, 0px);
+  transition: padding-bottom 240ms var(--snap);
+}
+
+/* ── head ─────────────────────────────────────────────────── */
+
+.wl-guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 8px 7px 12px;
+}
+
+.wl-guide-headline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.wl-guide-glyph {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+}
+
+.wl-guide-glyph i {
+  width: 3px;
+  height: 12px;
+  background: var(--ink);
+}
+
+.wl-guide-glyph i:nth-child(2) {
+  background: var(--wl-guide-signal);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+
+.wl-guide-glyph i:nth-child(3) {
+  opacity: 0.45;
+}
+
+.wl-guide-title {
+  flex: none;
+  margin: 0;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+.wl-guide-en {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 9px;
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: 0.18em;
+  font-stretch: 125%;
+  font-variation-settings: 'wdth' 125;
+  white-space: nowrap;
+}
+
+.wl-guide-count {
+  display: inline-flex;
+  flex: none;
+  align-items: baseline;
+  gap: 2px;
+  padding: 2px 6px;
+  border: 1px solid var(--rule-strong);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  font-stretch: 125%;
+  font-variation-settings: 'wdth' 125;
+  white-space: nowrap;
+}
+
+.wl-guide-count-done {
+  color: var(--ink);
+}
+
+.wl-guide-count-sep,
+.wl-guide-count-total {
+  color: var(--ink-3);
+  font-weight: 700;
+}
+
+.wl-guide-headline-note {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wl-guide-controls {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.wl-guide-ctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  transition:
+    color 140ms linear,
+    background-color 140ms linear;
+}
+
+.wl-guide-ctrl svg {
+  flex: none;
+}
+
+.wl-guide-toggle:hover,
+.wl-guide-toggle:focus-visible {
+  background: var(--chip);
+  color: var(--ink);
+}
+
+.wl-guide-toggle[aria-expanded='true'] {
+  color: var(--ink);
+}
+
+.wl-guide-dismiss {
+  color: var(--ink-3);
+}
+
+.wl-guide-dismiss:hover,
+.wl-guide-dismiss:focus-visible {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.wl-guide-ctrl:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+
+/* ── progress hairline ────────────────────────────────────── */
+
+.wl-guide-progress {
+  position: relative;
+  height: 2px;
+  overflow: hidden;
+  background: var(--rule);
+}
+
+.wl-guide-progress i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--wl-guide-signal);
+  transition: width 360ms var(--snap);
+}
+
+.wl-guide-progress i::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 2px;
+  height: 2px;
+  background: var(--ink);
+}
+
+/* ── body ─────────────────────────────────────────────────── */
+
+.wl-guide-body {
+  overflow: hidden;
+}
+
+.wl-guide-steps {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border-top: 1px solid var(--rule);
+  list-style: none;
+}
+
+.wl-guide-step {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 10px 10px 10px 11px;
+  border-left: 1px solid var(--rule);
+  transition: background-color 160ms linear;
+}
+
+.wl-guide-step:first-child {
+  border-left: 0;
+}
+
+.wl-guide-step[data-state='current'] {
+  background: var(--panel);
+}
+
+/* Signal rule over the step that wants attention next. */
+.wl-guide-step[data-state='current']::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 2px;
+  background: var(--wl-guide-signal);
+}
+
+.wl-guide-step-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wl-guide-step-no {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--rule-strong);
+  color: var(--ink-2);
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0;
+  font-stretch: 120%;
+  font-variation-settings: 'wdth' 120;
+}
+
+.wl-guide-step[data-state='current'] .wl-guide-step-no {
+  border-color: var(--wl-guide-signal-ink);
+  background: var(--wl-guide-signal);
+  color: var(--wl-guide-signal-ink);
+}
+
+.wl-guide-step[data-state='done'] .wl-guide-step-no {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.wl-guide-step[data-state='done'] .wl-guide-step-no svg {
+  stroke: var(--wl-guide-signal);
+}
+
+.wl-guide-step-title {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wl-guide-step[data-state='done'] .wl-guide-step-title {
+  color: var(--ink-2);
+}
+
+.wl-guide-step-flag {
+  flex: none;
+  margin-left: auto;
+  padding: 2px 4px;
+  background: var(--wl-guide-signal);
+  color: var(--wl-guide-signal-ink);
+  font-size: 8.5px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.wl-guide-step-desc {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: 10.5px;
+  line-height: 1.55;
+  letter-spacing: 0.005em;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.wl-guide-step[data-state='done'] .wl-guide-step-desc {
+  color: var(--ink-3);
+}
+
+.wl-guide-step-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 3px;
+}
+
+.wl-guide-step-status {
+  color: var(--ink-3);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+.wl-guide-step[data-state='current'] .wl-guide-step-status {
+  color: var(--ink-2);
+}
+
+.wl-guide-go {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 140ms linear,
+    border-color 140ms linear,
+    color 140ms linear;
+}
+
+.wl-guide-go svg {
+  flex: none;
+}
+
+.wl-guide-go:hover,
+.wl-guide-go:focus-visible {
+  border-color: var(--wl-guide-signal-ink);
+  background: var(--wl-guide-signal);
+  color: var(--wl-guide-signal-ink);
+}
+
+.wl-guide-go:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+
+.wl-guide-step[data-state='current'] .wl-guide-go {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.wl-guide-step[data-state='current'] .wl-guide-go:hover,
+.wl-guide-step[data-state='current'] .wl-guide-go:focus-visible {
+  border-color: var(--wl-guide-signal-ink);
+  background: var(--wl-guide-signal);
+  color: var(--wl-guide-signal-ink);
+}
+
+.wl-guide-step[data-state='done'] .wl-guide-go {
+  border-color: transparent;
+  color: var(--ink-3);
+}
+
+.wl-guide-step[data-state='done'] .wl-guide-go:hover,
+.wl-guide-step[data-state='done'] .wl-guide-go:focus-visible {
+  border-color: var(--wl-guide-signal-ink);
+  background: var(--wl-guide-signal);
+  color: var(--wl-guide-signal-ink);
+}
+
+/* ── all done ─────────────────────────────────────────────── */
+
+.wl-guide-done {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  overflow: hidden;
+  padding: 13px 12px 14px;
+  border-top: 1px solid var(--rule);
+}
+
+.wl-guide-done-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  background: var(--wl-guide-signal);
+  color: var(--wl-guide-signal-ink);
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% calc(100% - 7px),
+    calc(100% - 7px) 100%,
+    0 100%
+  );
+}
+
+.wl-guide-done-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.wl-guide-done-title {
+  margin: 0 0 2px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: 0.02em;
+}
+
+.wl-guide-done-desc {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.wl-guide-done-actions {
+  flex: none;
+}
+
+.wl-guide-done-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--wl-guide-signal-ink);
+  border-radius: 0;
+  background: var(--wl-guide-signal);
+  color: var(--wl-guide-signal-ink);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 750;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%);
+  transition:
+    background-color 140ms linear,
+    color 140ms linear,
+    border-color 140ms linear,
+    transform 140ms var(--snap);
+}
+
+.wl-guide-done-btn:hover,
+.wl-guide-done-btn:focus-visible {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.wl-guide-done-btn:hover {
+  transform: translateY(-1px);
+}
+
+.wl-guide-done-btn:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+/* ── responsive fallbacks by rail width (container query) ── */
+
+/* Five columns × (number + 5-char title + "下一步") only fit once the rail is
+   wider than ~780px. Below that the highlighted number and the current-step
+   background already carry the signal, so drop the flag instead of letting
+   the title truncate to "写下第…" on a 1440px desktop. */
+@container (max-width: 780px) {
+  .wl-guide-step-flag {
+    display: none;
+  }
+}
+
+@container (max-width: 680px) {
+  .wl-guide-step {
+    gap: 6px;
+    padding: 8px 8px 9px 9px;
+  }
+  .wl-guide-step-desc {
+    display: none;
+  }
+  .wl-guide-step-title {
+    font-size: 11.5px;
+  }
+  .wl-guide-step-status {
+    font-size: 8.5px;
+  }
+  .wl-guide-headline-note {
+    display: none;
+  }
+}
+
+@container (max-width: 520px) {
+  .wl-guide-en {
+    display: none;
+  }
+  .wl-guide-steps {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wl-guide-step {
+    flex-direction: row;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 10px;
+    border-top: 1px solid var(--rule);
+    border-left: 0;
+  }
+  .wl-guide-step:first-child {
+    border-top: 0;
+  }
+  .wl-guide-step[data-state='current']::before {
+    width: 2px;
+    height: 100%;
+  }
+  .wl-guide-step-top {
+    flex: 1 1 auto;
+  }
+  .wl-guide-step-foot {
+    flex: none;
+    margin-top: 0;
+    padding-top: 0;
+  }
+  .wl-guide-step-status {
+    display: none;
+  }
+  .wl-guide-done {
+    flex-wrap: wrap;
+  }
+  .wl-guide-done-actions {
+    width: 100%;
+    padding-left: 46px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wl-guide,
+  .wl-guide-progress i,
+  .wl-app .wl-stage {
+    transition: none;
+  }
+  .wl-guide-done-btn:hover {
+    transform: none;
+  }
+}

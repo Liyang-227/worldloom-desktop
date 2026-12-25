@@ -4,8 +4,10 @@ import type {
   AgentChatInput,
   AgentChatResult,
   AgentEvent,
+  EditorContextSnapshot,
   FileProposal,
   HistoryTurn,
+  ModelListResult,
   ProposalMode,
   TestConnectionResult,
   ToolActivity
@@ -21,15 +23,16 @@ import type { TreeNode } from '@shared/types'
 /*  Tunables                                                                  */
 /* -------------------------------------------------------------------------- */
 
-export const MAX_TOOL_ROUNDS = 8
-export const MAX_PROPOSALS_PER_TURN = 2
-export const MAX_HISTORY_TURNS = 30
-export const MAX_HISTORY_CHARS = 4000
+/** A repeated identical tool call is rejected from this repetition on. */
+export const LOOP_GUARD_ERROR_AT = 4
+/** Reaching this many identical repetitions aborts the whole turn. */
+export const LOOP_GUARD_ABORT_AT = 8
 export const MAX_CONTEXT_FILE_CHARS = 8000
-export const MAX_CONTEXT_TOTAL_CHARS = 24000
 export const MAX_READ_FILE_CHARS = 12000
 export const MAX_LIST_ENTRIES = 300
 export const MAX_SEARCH_RESULTS_SHOWN = 40
+export const MAX_FIND_RESULTS_SHOWN = 60
+export const SELECTION_TEXT_LIMIT = 4000
 export const MODELS_TIMEOUT_MS = 10_000
 export const CONNECT_TIMEOUT_MS = 30_000
 export const IDLE_TIMEOUT_MS = 90_000
@@ -47,6 +50,7 @@ export type AgentErrorCode =
   | 'protocol'
   | 'workspace'
   | 'tool'
+  | 'loop'
 
 /** Error carrying a stable code and an already user-readable (Chinese) message. */
 export class AgentError extends Error {
@@ -553,6 +557,38 @@ export const AGENT_TOOLS: OpenAIToolDef[] = [
   {
     type: 'function',
     function: {
+      name: 'find_files',
+      description:
+        '按关键词或简单通配符查找工作区里的文件与文件夹，只返回路径（不读取内容）。pattern 可以是普通子串（如 林栖、雾海），也可以包含 *、**、? 通配符（如 03-人物/*.md、*.txt）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          pattern: {
+            type: 'string',
+            description: '要匹配的关键词或通配模式，例如 人物、*.md、03-*/林*.md'
+          }
+        },
+        required: ['pattern'],
+        additionalProperties: false
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_editor_context',
+      description:
+        '获取作者编辑器当前的状态快照（无参数）：激活的文件、是否有未保存修改、光标行列、选中文本（可能截断）、已打开的文件标签。每次对话开始时系统消息中也会附带最新快照。',
+      parameters: {
+        type: 'object',
+        properties: {},
+        additionalProperties: false
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
       name: 'propose_file',
       description:
         '生成一个“候选文件提案”交给作者确认（提案不会自动保存，作者在界面上确认后才会写入工作区）。所有对工作区文件的写入都必须通过本工具，禁止直接声称已保存。路径没有扩展名时自动补 .md。',
@@ -577,6 +613,33 @@ export const AGENT_TOOLS: OpenAIToolDef[] = [
         additionalProperties: false
       }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'propose_edit',
+      description:
+        '通过“局部替换”生成一个候选修改提案交给作者确认（不会自动保存）。先用 read_file 读取文件最新内容，再给出要查找的原文片段 old_text 和新片段 new_text。old_text 必须在文件中恰好出现一次（除非 replace_all 为 true）；找不到或出现多次都会报错，不会生成提案。仅支持 .md / .markdown / .txt 文件。',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: '工作区相对路径，例如 03-人物/林栖.md（无扩展名时自动补 .md）' },
+          old_text: {
+            type: 'string',
+            description: '要在文件中原样查找的文本（区分大小写与空白，必须与 read_file 看到的内容一致，不能为空）'
+          },
+          new_text: { type: 'string', description: '用来替换 old_text 的新文本' },
+          replace_all: {
+            type: 'boolean',
+            description: '可选：为 true 时替换所有出现位置（默认 false，此时 old_text 必须只出现一次）'
+          },
+          summary: { type: 'string', description: '一句话说明这次改动，会显示在提案卡片上' },
+          rationale: { type: 'string', description: '可选：为什么这样改（改动理由）' }
+        },
+        required: ['path', 'old_text', 'new_text', 'summary'],
+        additionalProperties: false
+      }
+    }
   }
 ]
 
@@ -584,7 +647,10 @@ const TOOL_LABELS: Record<string, string> = {
   list_files: '查看工作区文件',
   read_file: '读取文件',
   search_project: '搜索工作区',
-  propose_file: '生成修改提案'
+  find_files: '查找文件',
+  get_editor_context: '查看编辑器状态',
+  propose_file: '生成修改提案',
+  propose_edit: '生成局部修改提案'
 }
 
 /* -------------------------------------------------------------------------- */
@@ -595,24 +661,82 @@ const TOOL_LABELS: Record<string, string> = {
  * Build the system prompt for the writing collaborator.
  * `filePaths` is the actual current file list of the workspace (may be empty).
  */
-export function buildSystemPrompt(filePaths: string[] = []): string {
+export function formatEditorContextBlock(editorContext?: EditorContextSnapshot | null): string {
+  if (!editorContext || typeof editorContext !== 'object') return ''
+  const active = typeof editorContext.activePath === 'string' && editorContext.activePath.trim() ? editorContext.activePath.trim() : null
+  const openPaths = Array.isArray(editorContext.openPaths)
+    ? editorContext.openPaths.filter((p): p is string => typeof p === 'string' && p.trim() !== '').map((p) => p.trim())
+    : []
+  const lineNo =
+    typeof editorContext.cursorLine === 'number' && Number.isFinite(editorContext.cursorLine) && editorContext.cursorLine > 0
+      ? Math.floor(editorContext.cursorLine)
+      : 1
+  const colNo =
+    typeof editorContext.cursorColumn === 'number' && Number.isFinite(editorContext.cursorColumn) && editorContext.cursorColumn > 0
+      ? Math.floor(editorContext.cursorColumn)
+      : 1
+  const dirty = editorContext.dirty === true
+  const selection = typeof editorContext.selectionText === 'string' ? editorContext.selectionText : ''
+
+  const lines: string[] = []
+  lines.push('## 当前编辑器状态（作者编辑器的实时快照，仅代表快照时刻，可能已变化）')
+  if (active) {
+    lines.push(`- 当前激活文件：${active}（${dirty ? '有未保存的修改' : '已保存'}）`)
+  } else {
+    lines.push('- 当前没有激活的文件。')
+  }
+  lines.push(`- 光标位置：第 ${lineNo} 行，第 ${colNo} 列`)
+  if (selection.trim()) {
+    const clipped = selection.length > SELECTION_TEXT_LIMIT
+    const shown = clipped ? selection.slice(0, SELECTION_TEXT_LIMIT) : selection
+    lines.push(`- 当前选中的文本${clipped ? `（已截断，仅保留前 ${SELECTION_TEXT_LIMIT} 个字符）` : ''}：`)
+    lines.push('```text')
+    lines.push(shown)
+    lines.push('```')
+  } else {
+    lines.push('- 当前没有选中文本。')
+  }
+  if (openPaths.length) {
+    const shownPaths = openPaths.slice(0, 30)
+    lines.push(`- 打开的文件标签（共 ${openPaths.length} 个）：${shownPaths.join('、')}${openPaths.length > shownPaths.length ? ' …' : ''}`)
+  }
+  if (dirty) {
+    lines.push(
+      '- 注意：当前激活文件有未保存的修改。除了上面展示的选中文本，你无法看到未保存的缓冲区内容；如需读取内容，请用 read_file 读取磁盘上已保存的版本，并不要声称看到了未保存的全文。'
+    )
+  } else {
+    lines.push('- 快照不包含文件全文；如需读取文件内容，请使用 read_file（以磁盘已保存版本为准）。')
+  }
+  return lines.join('\n')
+}
+
+/**
+ * Build the system prompt for the writing collaborator.
+ * `filePaths` is the actual current file list of the workspace (may be empty).
+ * `editorContext` is the editor snapshot forwarded with the chat turn (optional).
+ */
+export function buildSystemPrompt(filePaths: string[] = [], editorContext?: EditorContextSnapshot | null): string {
   const MAX_LISTED = 200
   const listed = filePaths.slice(0, MAX_LISTED).map((p) => `- ${p}`)
-  if (filePaths.length > MAX_LISTED) listed.push(`- …（其余 ${filePaths.length - MAX_LISTED} 个文件未列出，可用 list_files 查看）`)
+  if (filePaths.length > MAX_LISTED) listed.push(`- …（其余 ${filePaths.length - MAX_LISTED} 个文件未列出，可用 list_files 或 find_files 查看）`)
   const filesBlock = listed.length ? listed.join('\n') : '（工作区暂时没有任何文件）'
+  const editorBlock = formatEditorContextBlock(editorContext)
+  const editorSection = editorBlock ? `\n\n${editorBlock}` : ''
   return `你是 Worldloom（织界）的中文写作协作者，陪伴作者进行世界观、人物、设定、场景与正文的创作。
 
 ## 工作原则
 
-1. **先查再答**：需要了解工作区内容时，先调用 list_files / read_file / search_project 获取真实内容。不得假装读取文件，也不得编造文件里不存在的设定、句子或文件路径。引用作品内容时以工具返回的结果为准。
-2. **所有写入只能通过 propose_file**：你无法直接修改、创建或删除文件。propose_file 只会生成“候选提案”，由作者在界面上确认后才会写入；在提案被确认前，绝不要声称文件已经保存、已修改或已创建。
-3. **每轮最多 2 个提案**：优先提出最关键的一两处修改；其余建议写在回复正文里，由作者决定是否继续。不要用多个提案重复同一文件的同一修改。
+1. **先查再答**：需要了解工作区内容时，先调用 list_files / find_files / read_file / search_project 获取真实内容。不得假装读取文件，也不得编造文件里不存在的设定、句子或文件路径。引用作品内容时以工具返回的结果为准。
+2. **所有写入只能通过 propose_file 或 propose_edit**：你无法直接修改、创建或删除文件。这两个工具只会生成“候选提案”，由作者在界面上确认后才会写入；在提案被确认前，绝不要声称文件已经保存、已修改或已创建。
+3. **提案数量**：一轮对话中可以提出多处候选提案，数量不限，但每一处都应当是必要且克制的修改；不要用多个提案重复同一文件的同一修改，也不要为了凑数而拆分提案。
 4. **保留原意与既有设定**：尊重作者的语气、视角、用词与原文结构；默认做增量、克制的修改。发现与既有设定冲突时，先指出冲突并询问，不要擅自覆盖正典（canon）设定，也不要删除作者已有的内容，除非作者明确要求。
 5. **直接回答无需工具**：一般的问答、头脑风暴、起名、评价或润色建议，直接在回复中回答即可，不必调用工具，也不必为了“看起来认真”而反复读取文件。
-6. **工具使用要克制**：先定位再精读；同一文件不要无目的地反复读取；搜索无结果时换更短的关键词再试。
-7. **提案写法**：
-   - create：新建文件（目标必须不存在）；replace：整文件替换（content 必须是完整的新内容，目标必须已存在）；append：在文件末尾追加（content 只是追加的部分）。
-   - path 使用工作区内的相对路径（如 \`03-人物/林栖.md\`），不要使用绝对路径或 ..。
+6. **工具使用要克制**：先定位再精读；同一文件不要无目的地反复读取；搜索无结果时换更短的关键词再试。同一工具用相同参数重复调用不会得到新结果——如果结果已经足够，就直接继续下一步或作答。
+7. **编辑器状态**：每条用户消息前都附带了作者编辑器的当前快照（激活文件、是否有未保存修改、光标行列、选中文本、打开的文件标签）。你也可以随时调用无参数的 get_editor_context 获取随本次对话附带的最新快照。快照只包含选中文本，不代表文件全文；不要把未保存的缓冲区内容当成已保存的文件内容。
+8. **提案写法**：
+   - propose_file：create 新建文件（目标必须不存在）；replace 整文件替换（content 必须是完整的新内容，目标必须已存在）；append 在文件末尾追加（content 只是追加的部分）。
+   - propose_edit：局部替换。先用 read_file 读取文件最新内容，old_text 必须与文件中的原文完全一致（区分大小写与空白），且默认必须只出现一次；确实需要替换多处时才把 replace_all 设为 true；找不到或出现多次时工具会报错，不会生成提案。
+   - path 使用工作区内的相对路径（如 \`03-人物/林栖.md\`），不要使用绝对路径或 ..；没有扩展名时自动补 .md。
    - summary 用一句话说明改了什么；rationale 说明为什么改。
    - 修改已有文件前必须先 read_file 读取最新内容；提案后请在回复中简要说明改动要点。
 
@@ -620,7 +744,7 @@ export function buildSystemPrompt(filePaths: string[] = []): string {
 
 - 使用中文（除非作者明确要求其他语言）。
 - 真诚、具体、不空泛；不要堆砌形容词，不要用“作为一个 AI”之类的套话。
-- 如果工具调用失败，读懂错误信息后修正重试；无法完成时如实告诉作者原因。
+- 如果工具调用失败，读懂错误信息后修正重试；无法完成时如实告诉作者原因。${editorSection}
 
 ## 当前工作区文件（实时列表，仅路径；内容请用工具读取）
 
@@ -637,14 +761,18 @@ export interface AgentTestPatch {
   apiKey?: string | null
 }
 
+/** Patch accepted by `listModels`: only the connection fields, never the model name. */
+export interface AgentModelsPatch {
+  baseUrl?: string
+  apiKey?: string | null
+}
+
 export interface AgentServiceOptions {
   store: SettingsStore
   workspace: WorkspaceService
   fetchImpl?: typeof fetch
   now?: () => number
   makeId?: (prefix: string) => string
-  maxToolRounds?: number
-  maxProposalsPerTurn?: number
   connectTimeoutMs?: number
   idleTimeoutMs?: number
   modelsTimeoutMs?: number
@@ -683,19 +811,42 @@ function sanitizeHistory(history: HistoryTurn[] | undefined): HistoryTurn[] {
     if (typeof raw !== 'string') continue
     const content = raw.trim()
     if (!content) continue
-    turns.push({ role, content: truncate(content, MAX_HISTORY_CHARS) })
+    // No history cap or truncation: the whole conversation is forwarded so long
+    // projects keep their full context.
+    turns.push({ role, content })
   }
-  return turns.slice(-MAX_HISTORY_TURNS)
+  return turns
 }
 
 function parseToolArguments(raw: string): { ok: true; value: unknown } | { ok: false; error: string } {
-  const text = typeof raw === 'string' ? raw.trim() : ''
+  let text = typeof raw === 'string' ? raw.trim() : ''
   if (!text) return { ok: true, value: {} }
+  // Tolerate arguments wrapped in a markdown code fence.
+  const fenced = /^```[A-Za-z0-9_-]*\s*\n([\s\S]*?)\n?```$/.exec(text)
+  if (fenced) text = fenced[1].trim()
+  let parsed: unknown
   try {
-    return { ok: true, value: JSON.parse(text) }
+    parsed = JSON.parse(text)
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : 'JSON 解析失败' }
+    // Second chance: drop trailing commas before `}` / `]` (a common model slip).
+    try {
+      parsed = JSON.parse(text.replace(/,\s*([}\]])/g, '$1'))
+    } catch {
+      return { ok: false, error: err instanceof Error ? err.message : 'JSON 解析失败' }
+    }
   }
+  // Some models double-encode the arguments object as a JSON string.
+  if (typeof parsed === 'string') {
+    const inner = parsed.trim()
+    if (inner.startsWith('{') || inner.startsWith('[')) {
+      try {
+        parsed = JSON.parse(inner)
+      } catch {
+        /* keep the string value */
+      }
+    }
+  }
+  return { ok: true, value: parsed }
 }
 
 function describeRunningDetail(name: string, args: unknown): string {
@@ -708,8 +859,14 @@ function describeRunningDetail(name: string, args: unknown): string {
       return `读取：${clip(a.path)}`
     case 'search_project':
       return `搜索：${clip(a.query)}`
+    case 'find_files':
+      return `查找：${clip(a.pattern)}`
+    case 'get_editor_context':
+      return '读取编辑器快照'
     case 'propose_file':
       return `候选：${clip(a.path)}（${clip(a.mode, 20)}）`
+    case 'propose_edit':
+      return `局部修改候选：${clip(a.path)}`
     default:
       return '执行中'
   }
@@ -737,8 +894,8 @@ function normalizeDirArgument(raw: unknown): string {
 interface ToolContext {
   root: string
   requestId: string
-  proposalsUsed: number
   emit: (event: AgentEvent) => void
+  editorContext?: EditorContextSnapshot | null
 }
 
 interface ToolOutcome {
@@ -747,14 +904,101 @@ interface ToolOutcome {
   proposalCreated?: boolean
 }
 
+/** Stable JSON representation of tool arguments (sorted object keys) for loop detection. */
+function canonicalArgsKey(value: unknown): string {
+  const stable = (input: unknown): unknown => {
+    if (Array.isArray(input)) return input.map(stable)
+    if (input && typeof input === 'object') {
+      const obj = input as Record<string, unknown>
+      const out: Record<string, unknown> = {}
+      for (const key of Object.keys(obj).sort()) out[key] = stable(obj[key])
+      return out
+    }
+    return input
+  }
+  try {
+    return JSON.stringify(stable(value ?? {}))
+  } catch {
+    return String(value)
+  }
+}
+
+/** Convert a simple glob (`*`, `**`, `?`) into a regular expression source. */
+export function globToRegExpSource(glob: string): string {
+  let out = ''
+  for (let i = 0; i < glob.length; i += 1) {
+    const ch = glob[i]
+    if (ch === '*') {
+      if (glob[i + 1] === '*') {
+        if (glob[i + 2] === '/') {
+          out += '(?:.*/)?'
+          i += 2
+        } else {
+          out += '.*'
+          i += 1
+        }
+      } else {
+        out += '[^/]*'
+      }
+    } else if (ch === '?') {
+      out += '[^/]'
+    } else if ('\\^$.|+()[]{}'.includes(ch)) {
+      out += `\\${ch}`
+    } else {
+      out += ch
+    }
+  }
+  return out
+}
+
+/**
+ * Match a workspace-relative path against a find_files pattern.
+ * - Without `*` / `?` the pattern is a case-insensitive substring match on the full path.
+ * - With wildcards it is a simple glob: `*` matches within a path segment, `**` across
+ *   segments, `?` matches one non-slash character. A glob without `/` matches against
+ *   the entry's own name (as well as the full path).
+ */
+export function matchesFindPattern(pathValue: string, pattern: string): boolean {
+  const normalized = pathValue.replace(/\\/g, '/')
+  const pat = pattern.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '')
+  if (!pat) return false
+  if (!/[*?]/.test(pat)) return normalized.toLowerCase().includes(pat.toLowerCase())
+  let regex: RegExp
+  try {
+    regex = new RegExp(`^${globToRegExpSource(pat)}$`, 'i')
+  } catch {
+    return false
+  }
+  if (pat.includes('/')) return regex.test(normalized)
+  const base = normalized.includes('/') ? normalized.slice(normalized.lastIndexOf('/') + 1) : normalized
+  return regex.test(base) || regex.test(normalized)
+}
+
+function countOccurrences(haystack: string, needle: string): number {
+  if (!needle) return 0
+  let count = 0
+  let index = 0
+  for (;;) {
+    const found = haystack.indexOf(needle, index)
+    if (found === -1) break
+    count += 1
+    index = found + needle.length
+  }
+  return count
+}
+
+function replaceFirst(haystack: string, needle: string, replacement: string): string {
+  const index = haystack.indexOf(needle)
+  if (index === -1) return haystack
+  return haystack.slice(0, index) + replacement + haystack.slice(index + needle.length)
+}
+
 export class AgentService {
   private readonly store: SettingsStore
   private readonly workspace: WorkspaceService
   private readonly fetchImpl: typeof fetch
   private readonly now: () => number
   private readonly makeId: (prefix: string) => string
-  private readonly maxToolRounds: number
-  private readonly maxProposalsPerTurn: number
   private readonly connectTimeoutMs: number
   private readonly idleTimeoutMs: number
   private readonly modelsTimeoutMs: number
@@ -766,8 +1010,6 @@ export class AgentService {
     this.fetchImpl = options.fetchImpl ?? fetch
     this.now = options.now ?? (() => Date.now())
     this.makeId = options.makeId ?? ((prefix) => `${prefix}_${randomUUID()}`)
-    this.maxToolRounds = options.maxToolRounds ?? MAX_TOOL_ROUNDS
-    this.maxProposalsPerTurn = options.maxProposalsPerTurn ?? MAX_PROPOSALS_PER_TURN
     this.connectTimeoutMs = options.connectTimeoutMs ?? CONNECT_TIMEOUT_MS
     this.idleTimeoutMs = options.idleTimeoutMs ?? IDLE_TIMEOUT_MS
     this.modelsTimeoutMs = options.modelsTimeoutMs ?? MODELS_TIMEOUT_MS
@@ -794,7 +1036,8 @@ export class AgentService {
   /**
    * Run one chat turn.
    * Event order: start → (delta | thinking | tool | proposal)* → done | error.
-   * - success: emits usage (when the provider reported tokens) then done, resolves { content }
+   * - success: emits usage (when the provider reported tokens, accumulated over the
+   *   whole turn including every tool round) then done, resolves { content }
    * - abort: emits done { aborted: true } and resolves { content, aborted: true }
    * - failure: emits error and rejects with the same readable message
    */
@@ -913,14 +1156,19 @@ export class AgentService {
       filePaths = []
     }
 
-    const messages: OpenAIMessage[] = [{ role: 'system', content: buildSystemPrompt(filePaths) }]
+    const editorContext = input.editorContext ?? null
+    const messages: OpenAIMessage[] = [{ role: 'system', content: buildSystemPrompt(filePaths, editorContext) }]
     for (const turn of sanitizeHistory(input.history)) messages.push({ role: turn.role, content: turn.content })
+    const editorBlock = formatEditorContextBlock(editorContext)
     const contextBlock = await this.buildContextBlock(rootReal, input.contextFiles)
     const promptText = prompt.trim()
-    messages.push({ role: 'user', content: contextBlock ? `${contextBlock}\n\n${promptText}` : promptText })
+    const userParts = [editorBlock, contextBlock, promptText].filter((part) => part.length > 0)
+    messages.push({ role: 'user', content: userParts.join('\n\n') })
 
-    let proposalsThisTurn = 0
-    for (let round = 0; round < this.maxToolRounds; round += 1) {
+    // Tool rounds continue until the model stops calling tools. The only turn-level
+    // guard is the repeated-call detector below (identical tool + identical args).
+    const loopCounts = new Map<string, number>()
+    for (;;) {
       if (signal.aborted) throw new AgentError('aborted', '已中止生成。')
       const streamed = await streamOpenAIChat({
         baseUrl,
@@ -967,59 +1215,67 @@ export class AgentService {
           toolText = message
           finished = { id: activityId, name: toolName, label, status: 'error', detail: '参数格式错误' }
         } else {
-          try {
-            const outcome = await this.runTool(toolName, parsedArgs.value, {
-              root: rootReal,
+          const signature = `${toolName}::${canonicalArgsKey(parsedArgs.value)}`
+          const repeatCount = (loopCounts.get(signature) ?? 0) + 1
+          loopCounts.set(signature, repeatCount)
+          if (repeatCount >= LOOP_GUARD_ABORT_AT) {
+            const message = `检测到模型反复调用同一个工具（${toolName}）且参数完全相同（第 ${repeatCount} 次）。为避免死循环，已中止本轮对话，请换一种问法或把任务拆成更小的步骤后再试。`
+            emit({
+              type: 'tool',
               requestId,
-              proposalsUsed: proposalsThisTurn,
-              emit
+              activity: { id: activityId, name: toolName, label, status: 'error', detail: '检测到重复循环' }
             })
-            if (outcome.proposalCreated) proposalsThisTurn += 1
-            toolText = outcome.content
-            finished = { id: activityId, name: toolName, label, status: 'done', detail: outcome.detail }
-          } catch (err) {
-            const message = err instanceof Error ? err.message : String(err)
-            toolText = `工具执行失败：${message}`
-            finished = { id: activityId, name: toolName, label, status: 'error', detail: truncate(message, 120) }
+            throw new AgentError('loop', message)
+          }
+          if (repeatCount >= LOOP_GUARD_ERROR_AT) {
+            toolText = `检测到你在本轮中重复调用同一个工具（${toolName}）且参数完全相同（第 ${repeatCount} 次）。重复调用不会得到新结果，请改用其他参数，或直接基于已有信息继续作答。`
+            finished = { id: activityId, name: toolName, label, status: 'error', detail: '重复调用已跳过' }
+          } else {
+            try {
+              const outcome = await this.runTool(toolName, parsedArgs.value, {
+                root: rootReal,
+                requestId,
+                emit,
+                editorContext
+              })
+              toolText = outcome.content
+              finished = { id: activityId, name: toolName, label, status: 'done', detail: outcome.detail }
+            } catch (err) {
+              const message = err instanceof Error ? err.message : String(err)
+              toolText = `工具执行失败：${message}`
+              finished = { id: activityId, name: toolName, label, status: 'error', detail: truncate(message, 120) }
+            }
           }
         }
         emit({ type: 'tool', requestId, activity: finished })
         messages.push({ role: 'tool', tool_call_id: call.id, content: toolText })
       }
-
-      // The next iteration would exceed the tool budget: stop and tell the author.
-      if (round === this.maxToolRounds - 1) {
-        const note = '\n\n（工具调用已达到本轮上限，已停止继续执行。请把问题拆小一些，或直接说明你想修改的地方。）'
-        onDelta(note)
-        emit({ type: 'delta', requestId, text: note })
-        return
-      }
     }
   }
 
   private async buildContextBlock(root: string, contextFiles?: string[]): Promise<string> {
-    const paths = Array.isArray(contextFiles)
+    const rawPaths = Array.isArray(contextFiles)
       ? contextFiles.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
       : []
-    if (!paths.length) return ''
+    if (!rawPaths.length) return ''
+    const seen = new Set<string>()
     const parts: string[] = []
-    let budget = MAX_CONTEXT_TOTAL_CHARS
-    for (const raw of paths.slice(0, 8)) {
-      if (budget <= 0) break
+    for (const raw of rawPaths) {
       const cleaned = raw.trim().replace(/\\/g, '/')
-      const rel = sanitizeRelativePath(cleaned) ?? cleaned
+      const rel = sanitizeRelativePath(cleaned)
+      if (!rel || seen.has(rel)) continue
+      seen.add(rel)
       try {
         const file = await this.workspace.readFile(root, rel)
-        const limit = Math.min(MAX_CONTEXT_FILE_CHARS, budget)
-        const body = file.content.length > limit ? `${file.content.slice(0, limit)}\n…（内容过长，已截断）` : file.content
-        budget -= Math.min(file.content.length, limit)
+        const body =
+          file.content.length > MAX_CONTEXT_FILE_CHARS ? `${file.content.slice(0, MAX_CONTEXT_FILE_CHARS)}\n…（内容过长，已截断；如需其余内容请使用 read_file）` : file.content
         parts.push(`<context_file path="${escapeAttr(rel)}">\n${body}\n</context_file>`)
       } catch {
         /* context files are hints only: silently skip unreadable ones */
       }
     }
     if (!parts.length) return ''
-    return `以下是作者当前在编辑器中打开的文件（自动读取，可能已截断；如需完整或最新内容请使用 read_file）：\n${parts.join('\n')}`
+    return `以下是作者指定随本次对话提供的参考文件（自动读取，单个文件超过 ${MAX_CONTEXT_FILE_CHARS} 字符时已截断；如需完整或最新内容请使用 read_file）：\n${parts.join('\n')}`
   }
 
   private async runTool(name: string, rawArgs: unknown, ctx: ToolContext): Promise<ToolOutcome> {
@@ -1031,10 +1287,18 @@ export class AgentService {
         return this.toolReadFile(args, ctx)
       case 'search_project':
         return this.toolSearchProject(args, ctx)
+      case 'find_files':
+        return this.toolFindFiles(args, ctx)
+      case 'get_editor_context':
+        return this.toolGetEditorContext(ctx)
       case 'propose_file':
         return this.toolProposeFile(args, ctx)
+      case 'propose_edit':
+        return this.toolProposeEdit(args, ctx)
       default:
-        throw new Error(`未知工具：${name}。可用工具：list_files、read_file、search_project、propose_file。`)
+        throw new Error(
+          `未知工具：${name}。可用工具：list_files、read_file、search_project、find_files、get_editor_context、propose_file、propose_edit。`
+        )
     }
   }
 
@@ -1118,12 +1382,47 @@ export class AgentService {
     return { content: text, detail: `找到 ${hits.length} 处匹配` }
   }
 
-  private async toolProposeFile(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
-    if (ctx.proposalsUsed >= this.maxProposalsPerTurn) {
-      throw new Error(
-        `每轮最多生成 ${this.maxProposalsPerTurn} 个候选提案，本轮已达上限。请不要再调用 propose_file，直接在回复中说明其余的修改建议。`
-      )
+  private async toolFindFiles(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
+    const pattern = typeof args.pattern === 'string' ? args.pattern.trim() : ''
+    if (!pattern) throw new Error('缺少 pattern 参数：请提供要查找的关键词或通配模式（如 人物、*.md、03-*/林*.md）。')
+    if (pattern.length > 200) throw new Error('查找模式过长（最多 200 个字符）。')
+    const tree = await this.workspace.getTree(ctx.root)
+    const entries = flattenTree(tree)
+    if (!entries.length) return { content: '工作区里还没有任何文件。', detail: '0 项' }
+    const matches = entries.filter((entry) => matchesFindPattern(entry.path, pattern))
+    if (!matches.length) {
+      return {
+        content: `没有找到匹配「${pattern}」的文件或文件夹。可以尝试更短的关键词或通配符（如 *.md），或用 list_files 查看全部文件。`,
+        detail: '0 项'
+      }
     }
+    const shown = matches.slice(0, MAX_FIND_RESULTS_SHOWN)
+    const lines = shown.map((e) =>
+      e.type === 'folder' ? `[目录] ${e.path}/` : `[文件] ${e.path}（${formatBytes(e.size ?? 0)}）`
+    )
+    let text = `匹配「${pattern}」的路径共 ${matches.length} 项（含文件与文件夹）：\n${lines.join('\n')}`
+    if (matches.length > shown.length) {
+      text += `\n…仅显示前 ${shown.length} 项（共 ${matches.length} 项），请用更具体的模式缩小范围。`
+    }
+    return { content: text, detail: `找到 ${matches.length} 项` }
+  }
+
+  private toolGetEditorContext(ctx: ToolContext): Promise<ToolOutcome> | ToolOutcome {
+    const block = formatEditorContextBlock(ctx.editorContext)
+    if (!block) {
+      return {
+        content: '当前没有编辑器状态快照（作者可能没有打开任何文件，或客户端未提供）。如需了解工作区内容，请使用 list_files / find_files / read_file。',
+        detail: '无编辑器快照'
+      }
+    }
+    const active = ctx.editorContext && typeof ctx.editorContext.activePath === 'string' ? ctx.editorContext.activePath : ''
+    return {
+      content: block,
+      detail: active ? `激活：${truncate(active, 60)}` : '无激活文件'
+    }
+  }
+
+  private async toolProposeFile(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
     const rawPath = typeof args.path === 'string' ? args.path : ''
     let relPath: string
     try {
@@ -1205,6 +1504,171 @@ export class AgentService {
       detail: `候选：${relPath}`,
       proposalCreated: true
     }
+  }
+
+  private async toolProposeEdit(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
+    const rawPath = typeof args.path === 'string' ? args.path : ''
+    let relPath: string
+    try {
+      relPath = normalizeProposalPath(rawPath)
+    } catch (err) {
+      throw new Error(err instanceof Error ? err.message : '文件路径无效。')
+    }
+    if (typeof args.old_text !== 'string' || args.old_text.length === 0) {
+      throw new Error('缺少 old_text 参数：请提供要在文件中查找的原文片段（不能为空）。')
+    }
+    if (typeof args.new_text !== 'string') throw new Error('缺少 new_text 参数（应为替换后的新文本，可为空字符串表示删除）。')
+    const oldText = args.old_text
+    const newText = args.new_text
+    if (oldText === newText) throw new Error('old_text 与 new_text 完全相同，不需要修改。')
+    const replaceAll = args.replace_all === true
+    const summaryRaw = typeof args.summary === 'string' ? args.summary.trim() : ''
+    if (!summaryRaw) throw new Error('缺少 summary 参数：请用一句话概括这次改动。')
+    const rationale =
+      typeof args.rationale === 'string' && args.rationale.trim() ? truncate(args.rationale.trim().replace(/\s+/g, ' '), 600) : undefined
+
+    let existing: { content: string; mtime: number }
+    try {
+      const file = await this.workspace.readFile(ctx.root, relPath)
+      existing = { content: file.content, mtime: file.mtime }
+    } catch (err) {
+      if (err instanceof WorkspaceError) {
+        if (err.code === 'NOT_FOUND') {
+          throw new Error(`文件不存在：${relPath}。propose_edit 只能修改已存在的文件；新建文件请使用 propose_file（mode=create）。`)
+        }
+        if (err.code === 'TOO_LARGE') throw new Error(`目标文件超过 2MB，无法生成局部修改提案：${relPath}`)
+        throw new Error(err.message)
+      }
+      throw err
+    }
+
+    const occurrences = countOccurrences(existing.content, oldText)
+    if (occurrences === 0) {
+      throw new Error(
+        `没有在 ${relPath} 中找到 old_text 指定的原文片段。请先用 read_file 重新读取文件最新内容，并确保 old_text 与原文完全一致（包括空格、换行、标点与大小写）。`
+      )
+    }
+    if (occurrences > 1 && !replaceAll) {
+      throw new Error(
+        `old_text 在 ${relPath} 中出现了 ${occurrences} 次，无法确定要替换哪一处。请提供更长、更独特的 old_text 片段，或在确实需要替换全部 ${occurrences} 处时把 replace_all 设为 true。`
+      )
+    }
+
+    const content = replaceAll ? existing.content.split(oldText).join(newText) : replaceFirst(existing.content, oldText, newText)
+    if (Buffer.byteLength(content, 'utf8') > MAX_FILE_BYTES) {
+      throw new Error('修改后的内容过大（超过 2MB），请拆分成更小的修改。')
+    }
+
+    const proposal: FileProposal = {
+      id: this.makeId('prop'),
+      requestId: ctx.requestId,
+      path: relPath,
+      mode: 'replace',
+      baseContent: existing.content,
+      baseMtime: existing.mtime,
+      content,
+      summary: truncate(summaryRaw.replace(/\s+/g, ' '), 200),
+      ...(rationale ? { rationale } : {}),
+      status: 'pending',
+      createdAt: new Date(this.now()).toISOString()
+    }
+    ctx.emit({ type: 'proposal', requestId: ctx.requestId, proposal })
+    const replaced = replaceAll ? occurrences : 1
+    return {
+      content: `已生成候选局部修改提案（路径：${relPath}，模式：replace，共替换 ${replaced} 处），等待作者在界面中确认，文件尚未保存或写入工作区。请在回复中向作者说明你提议的改动，不要声称已保存。`,
+      detail: `候选：${relPath}`,
+      proposalCreated: true
+    }
+  }
+
+  /* ------------------------------- listModels ------------------------------ */
+
+  /**
+   * GET `${base}/models` and return the available model ids.
+   * `patch` may override baseUrl and apiKey (undefined = use stored key, null/'' = no key).
+   * Never throws; failures are reported as a readable Chinese message.
+   */
+  async listModels(patch?: AgentModelsPatch): Promise<ModelListResult> {
+    const config = this.store.getAgentConfig()
+    let baseUrl: string
+    try {
+      baseUrl = normalizeBaseUrl(
+        patch && typeof patch.baseUrl === 'string' && patch.baseUrl.trim() ? patch.baseUrl : config.baseUrl
+      )
+    } catch (err) {
+      return { ok: false, models: [], message: `API 地址无效：${err instanceof Error ? err.message : String(err)}` }
+    }
+    let apiKey: string | null
+    if (patch && patch.apiKey !== undefined) {
+      apiKey = typeof patch.apiKey === 'string' && patch.apiKey.trim() ? patch.apiKey.trim() : null
+    } else {
+      apiKey = typeof config.apiKey === 'string' && config.apiKey.trim() ? config.apiKey.trim() : null
+    }
+    if (!apiKey && !isLocalBaseUrl(baseUrl)) {
+      return {
+        ok: false,
+        models: [],
+        message: '尚未配置 API 密钥：请先填写密钥再获取模型列表（本地模型服务可留空）。'
+      }
+    }
+
+    const headers: Record<string, string> = { Accept: 'application/json' }
+    if (apiKey) headers.Authorization = `Bearer ${apiKey}`
+    let res: Response
+    try {
+      res = await this.fetchWithTimeout(modelsUrl(baseUrl), { method: 'GET', headers })
+    } catch (err) {
+      if (err instanceof AgentError && err.code === 'timeout') {
+        return {
+          ok: false,
+          models: [],
+          message: `连接超时：模型服务在 ${Math.round(this.modelsTimeoutMs / 1000)} 秒内没有响应，请检查网络或 Base URL。`
+        }
+      }
+      return {
+        ok: false,
+        models: [],
+        message: '无法连接模型服务，请检查网络连接与 Base URL 是否正确。'
+      }
+    }
+    let text = ''
+    try {
+      text = await res.text()
+    } catch {
+      text = ''
+    }
+    if (!res.ok) {
+      let message: string
+      if (res.status === 401) message = '获取模型列表失败：API 密钥无效或已失效（HTTP 401）。'
+      else if (res.status === 403) message = '获取模型列表失败：当前密钥没有访问权限（HTTP 403），请检查密钥权限。'
+      else if (res.status === 429) message = '获取模型列表失败：请求过于频繁或额度不足（HTTP 429），请稍后再试。'
+      else if (res.status === 404 || res.status === 405) {
+        message = `该服务未提供 /models 接口（HTTP ${res.status}），无法自动获取模型列表；仍可直接手动填写模型名称。`
+      } else message = `获取模型列表失败：${httpErrorMessage(res.status, text)}`
+      return { ok: false, models: [], message }
+    }
+    let json: unknown
+    try {
+      json = JSON.parse(text)
+    } catch {
+      return { ok: false, models: [], message: '模型服务返回的 /models 响应不是合法的 JSON。' }
+    }
+    const list = json && typeof json === 'object' && Array.isArray((json as { data?: unknown }).data) ? ((json as { data: unknown[] }).data) : []
+    const models = new Set<string>()
+    for (const item of list) {
+      if (typeof item === 'string' && item.trim()) {
+        models.add(item.trim())
+      } else if (item && typeof item === 'object') {
+        const record = item as { id?: unknown; name?: unknown }
+        const id = typeof record.id === 'string' ? record.id.trim() : typeof record.name === 'string' ? record.name.trim() : ''
+        if (id) models.add(id)
+      }
+    }
+    const sorted = [...models].sort((a, b) => a.localeCompare(b))
+    if (!sorted.length) {
+      return { ok: false, models: [], message: '模型服务返回了空的模型列表，请检查 Base URL 或手动填写模型名称。' }
+    }
+    return { ok: true, models: sorted }
   }
 
   /* ---------------------------- testConnection ---------------------------- */

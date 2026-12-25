@@ -1,0 +1,386 @@
+/* Worldloom — boot splash.
+   Ink command surface, tri-colour signal rail, warm-paper typography and one
+   acid-yellow marker. All selectors are scoped under .wl-boot-*; tokens come
+   from styles/tokens.css so both themes and the Saira variable font apply. */
+
+.wl-boot {
+  position: fixed;
+  inset: 0;
+  z-index: 1900; /* above welcome/workspace, below window controls (2100) and the ident player (3000) */
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  color: var(--command-fg, #f2f0e7);
+  cursor: default;
+  user-select: none;
+  pointer-events: auto; /* swallows clicks on the screen underneath while booting */
+  isolation: isolate;
+}
+
+/* ── shutters: two ink halves that part like a curtain on exit ─────────────── */
+.wl-boot-shutter {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 50.5%; /* 1% overlap hides sub-pixel seams at rest */
+  background-color: var(--command, #111110);
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.025) 0%,
+    transparent 38%,
+    rgba(0, 0, 0, 0.24) 100%
+  );
+  pointer-events: none;
+  will-change: transform;
+}
+.wl-boot-shutter.is-top {
+  top: 0;
+}
+.wl-boot-shutter.is-bottom {
+  bottom: 0;
+}
+
+/* ── atmosphere: loom grid + one skewed signal shaft ───────────────────────── */
+.wl-boot-grid {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background-image:
+    linear-gradient(var(--command-rule, #2e2d29) 1px, transparent 1px),
+    linear-gradient(90deg, var(--command-rule, #2e2d29) 1px, transparent 1px);
+  background-size: 72px 72px;
+  opacity: 0.5;
+  -webkit-mask-image: linear-gradient(90deg, #000 0%, rgba(0, 0, 0, 0.45) 56%, transparent 88%);
+  mask-image: linear-gradient(90deg, #000 0%, rgba(0, 0, 0, 0.45) 56%, transparent 88%);
+  pointer-events: none;
+}
+.wl-boot-beam {
+  position: absolute;
+  top: -24vh;
+  right: 5vw;
+  z-index: 1;
+  width: 22vw;
+  min-width: 180px;
+  height: 148vh;
+  transform: skewX(-18deg);
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(236, 255, 58, 0.085) 42%,
+    rgba(0, 255, 162, 0.035) 70%,
+    transparent 100%
+  );
+  border-left: 1px solid rgba(236, 255, 58, 0.2);
+  border-right: 1px solid rgba(236, 255, 58, 0.05);
+  pointer-events: none;
+}
+
+/* ── tri-colour signal rail ────────────────────────────────────────────────── */
+.wl-boot-tri {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 4;
+  display: flex;
+  height: 3px;
+  background: var(--command-rule, #2e2d29);
+  pointer-events: none;
+}
+.wl-boot-tri i {
+  display: block;
+  flex: 1 1 0;
+  height: 100%;
+  transform-origin: 0 50%;
+}
+.wl-boot-tri i:nth-child(1) {
+  background: var(--tri-a, #ff00f0);
+}
+.wl-boot-tri i:nth-child(2) {
+  background: var(--tri-b, #ecff3a);
+}
+.wl-boot-tri i:nth-child(3) {
+  background: var(--tri-c, #00ffa2);
+}
+
+/* ── main frame ────────────────────────────────────────────────────────────── */
+.wl-boot-frame {
+  position: relative;
+  z-index: 2;
+  width: min(860px, 86vw);
+  margin-left: clamp(28px, 7.6vw, 116px);
+  padding-bottom: 1vh;
+  will-change: transform, opacity;
+}
+
+.wl-boot-brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  height: 30px;
+}
+.wl-boot-mark,
+.wl-boot-mark-fallback {
+  display: block;
+  flex: none;
+  width: 30px;
+  height: 30px;
+}
+.wl-boot-mark {
+  object-fit: contain;
+}
+.wl-boot-mark-fallback svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.wl-boot-brand-name {
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.2em;
+  font-stretch: 125%;
+  font-variation-settings: 'wdth' 125;
+  color: var(--command-fg, #f2f0e7);
+}
+.wl-boot-brand-rule {
+  flex: none;
+  width: 1px;
+  height: 13px;
+  background: var(--command-rule, #2e2d29);
+}
+.wl-boot-brand-cn {
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: 0.26em;
+  color: var(--command-muted, #9d9b91);
+}
+
+.wl-boot-title {
+  margin: clamp(22px, 4vh, 42px) 0 0;
+  font-family: var(--font-ui);
+  font-size: clamp(30px, 4.5vw, 64px);
+  font-weight: 800;
+  line-height: 1.08;
+  letter-spacing: 0.01em;
+  color: var(--command-fg, #f2f0e7);
+}
+.wl-boot-line {
+  display: block;
+  overflow: hidden;
+  padding: 0.08em 0;
+  margin: -0.08em 0;
+}
+.wl-boot-line-in {
+  display: inline-block;
+  padding-right: 0.08em;
+  white-space: nowrap;
+  will-change: transform;
+}
+/* Inline highlight inside the headline. Distinct from .wl-boot-mark, which is
+   the 30px brand logo plate in the boot header. */
+.wl-boot-hl {
+  padding: 0 0.1em 0.02em;
+  margin: 0 -0.02em 0 0.04em;
+  background: var(--signal, #ecff3a);
+  color: var(--signal-ink, #161616);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* ── steps / progress / status ─────────────────────────────────────────────── */
+.wl-boot-meta {
+  width: min(640px, 100%);
+  margin-top: clamp(24px, 4.2vh, 42px);
+}
+.wl-boot-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px clamp(14px, 2vw, 28px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wl-boot-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  column-gap: 8px;
+  row-gap: 4px;
+  min-width: 0;
+  padding-top: 10px;
+}
+.wl-boot-step-rail {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  overflow: hidden;
+  background: var(--command-rule, #2e2d29);
+}
+.wl-boot-step-rail i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--signal, #ecff3a);
+  transform-origin: 0 50%;
+}
+.wl-boot-step-no {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.06em;
+  color: var(--command-muted, #9d9b91);
+  transition: color 180ms linear;
+}
+.wl-boot-step-label {
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: 0.04em;
+  color: var(--command-muted, #9d9b91);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition:
+    color 180ms linear,
+    opacity 180ms linear;
+}
+.wl-boot-step-en {
+  grid-column: 1 / -1;
+  font-size: 8.5px;
+  line-height: 1.2;
+  letter-spacing: 0.2em;
+  color: var(--command-muted, #9d9b91);
+  opacity: 0.5;
+  transition: opacity 180ms linear;
+}
+.wl-boot-step[data-state='waiting'] .wl-boot-step-label,
+.wl-boot-step[data-state='waiting'] .wl-boot-step-no {
+  opacity: 0.55;
+}
+.wl-boot-step.is-active .wl-boot-step-label,
+.wl-boot-step.is-done .wl-boot-step-label {
+  color: var(--command-fg, #f2f0e7);
+}
+.wl-boot-step.is-active .wl-boot-step-no,
+.wl-boot-step.is-done .wl-boot-step-no {
+  color: var(--signal, #ecff3a);
+}
+.wl-boot-step.is-active .wl-boot-step-en,
+.wl-boot-step.is-done .wl-boot-step-en {
+  opacity: 0.8;
+}
+
+.wl-boot-rail {
+  position: relative;
+  height: 2px;
+  margin-top: 16px;
+  overflow: hidden;
+  background: var(--command-rule, #2e2d29);
+}
+.wl-boot-rail-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--signal, #ecff3a);
+  transform-origin: 0 50%;
+  will-change: transform;
+  transition: transform 260ms var(--snap);
+}
+.wl-boot-statusrow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 12px;
+}
+.wl-boot-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.06em;
+  color: var(--command-fg, #f2f0e7);
+}
+.wl-boot-status::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  background: var(--signal, #ecff3a);
+  animation: wl-boot-blink 1.05s steps(1) infinite;
+}
+.wl-boot[data-ready='true'] .wl-boot-status::before {
+  animation: none;
+  opacity: 1;
+}
+.wl-boot-pct {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1;
+  letter-spacing: 0.14em;
+  color: var(--command-muted, #9d9b91);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@keyframes wl-boot-blink {
+  0%,
+  56% {
+    opacity: 1;
+  }
+  57%,
+  100% {
+    opacity: 0.28;
+  }
+}
+
+/* ── telemetry corners ─────────────────────────────────────────────────────── */
+.wl-boot-tele {
+  position: absolute;
+  z-index: 3;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 1;
+  letter-spacing: 0.2em;
+  color: var(--command-muted, #9d9b91);
+  opacity: 0.78;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.wl-boot-tele.is-tl {
+  top: 22px;
+  left: clamp(28px, 7.6vw, 116px);
+}
+.wl-boot-tele.is-tr {
+  /* below the 138×44 frameless window-control strip */
+  top: 56px;
+  right: 22px;
+}
+.wl-boot-tele.is-bl {
+  bottom: 22px;
+  left: clamp(28px, 7.6vw, 116px);
+}
+.wl-boot-tele.is-br {
+  bottom: 22px;
+  right: 22px;
+}
+
+@media (max-width: 720px) {
+  .wl-boot-steps {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wl-boot-tele.is-br,
+  .wl-boot-tele.is-tr {
+    display: none;
+  }
+}

@@ -1,6 +1,13 @@
 import { useState } from 'react'
-import { ArrowRight, BookOpen, FolderOpen, Play, Settings2 } from 'lucide-react'
-import { motion, useReducedMotion, type MotionProps } from 'motion/react'
+import { ArrowRight, BookOpen, FolderOpen, ListChecks, Play, Settings2 } from 'lucide-react'
+import {
+  motion,
+  useMotionValue,
+  useReducedMotion,
+  useSpring,
+  useTransform,
+  type MotionProps
+} from 'motion/react'
 import type { RecentProject } from '@shared/types'
 import './welcome.css'
 
@@ -14,6 +21,8 @@ export interface WelcomeScreenProps {
   onOpenSettings: () => void
   /** Opt-in MotionHarness brand ident (5 s), opened from the art plate or the command palette. */
   onPlayIdent?: () => void
+  /** Opens the guided checklist; rendered as a small ghost button next to 模型设置. */
+  onOpenGuide?: () => void
 }
 
 /* Motion curves mirror styles/tokens.css: snap / mech / ease. */
@@ -21,7 +30,12 @@ const SNAP: [number, number, number, number] = [0.16, 1, 0.3, 1]
 const MECH: [number, number, number, number] = [0.7, 0, 0.2, 1]
 const EASE: [number, number, number, number] = [0.2, 0.7, 0.1, 1]
 
-/** A quiet rise + fade for fields, buttons and workflow columns. */
+const WORDMARK_LETTERS = ['W', 'O', 'R', 'L', 'D', 'L', 'O', 'O', 'M'] as const
+
+/**
+ * A quiet rise + fade for fields, buttons and workflow columns. `initial: false`
+ * under reduced motion means the element starts at its natural (final) style.
+ */
 function rise(reduce: boolean | null, delay: number, duration = 0.34, distance = 10): MotionProps {
   if (reduce) return { initial: false }
   return {
@@ -31,7 +45,7 @@ function rise(reduce: boolean | null, delay: number, duration = 0.34, distance =
   }
 }
 
-/** Uncover a block behind a hard edge. */
+/** Uncover a block behind a hard edge. `initial: false` under reduced motion. */
 function wipeIn(
   reduce: boolean | null,
   delay: number,
@@ -60,6 +74,18 @@ function driveIn(reduce: boolean | null, delay: number): MotionProps {
     initial: { clipPath: 'inset(0 100% 0 0)', x: -16 },
     animate: { clipPath: 'inset(0 -6% 0 0)', x: 0 },
     transition: { duration: 0.62, ease: MECH, delay }
+  }
+}
+
+/**
+ * Hover lift + press for real buttons. Gesture transitions live inside the
+ * gesture target so they never inherit the entrance `delay` from `rise()`.
+ */
+function press(reduce: boolean | null): MotionProps {
+  if (reduce) return {}
+  return {
+    whileHover: { y: -1, transition: { duration: 0.18, ease: SNAP } },
+    whileTap: { y: 1, scale: 0.996, transition: { duration: 0.08, ease: 'linear' } }
   }
 }
 
@@ -201,36 +227,65 @@ export function WelcomeScreen({
   onCreateSample,
   onOpenRecent,
   onOpenSettings,
-  onPlayIdent
+  onPlayIdent,
+  onOpenGuide
 }: WelcomeScreenProps): React.JSX.Element {
   const reduce = useReducedMotion()
   const year = new Date().getFullYear()
   const [artState, setArtState] = useState<'loading' | 'ok' | 'failed'>('loading')
   const recentCount = recentProjects.length
 
+  /*
+   * Art plate parallax: raw pointer offset (-0.5 … 0.5) → spring → a few pixels
+   * of drift for the weave plate, and a tiny counter-drift for its corner label.
+   * Springs start at rest, so nothing moves until the pointer enters the plate.
+   */
+  const pointerX = useMotionValue(0)
+  const pointerY = useMotionValue(0)
+  const springX = useSpring(pointerX, { stiffness: 150, damping: 22, mass: 0.4 })
+  const springY = useSpring(pointerY, { stiffness: 150, damping: 22, mass: 0.4 })
+  const artX = useTransform(springX, [-0.5, 0.5], [-11, 11])
+  const artY = useTransform(springY, [-0.5, 0.5], [-8, 8])
+  const labelX = useTransform(springX, [-0.5, 0.5], [5, -5])
+  const labelY = useTransform(springY, [-0.5, 0.5], [4, -4])
+
+  const handleArtPointer = (event: React.PointerEvent<HTMLDivElement>): void => {
+    if (reduce) return
+    const rect = event.currentTarget.getBoundingClientRect()
+    if (rect.width < 1 || rect.height < 1) return
+    pointerX.set((event.clientX - rect.left) / rect.width - 0.5)
+    pointerY.set((event.clientY - rect.top) / rect.height - 0.5)
+  }
+  const resetArtParallax = (): void => {
+    pointerX.set(0)
+    pointerY.set(0)
+  }
+
   return (
     <div className="wl-welcome loom-ground">
-      <motion.div
-        className="ef-tri wl-tribar"
-        aria-hidden="true"
-        initial={reduce ? false : { scaleX: 0 }}
-        animate={{ scaleX: 1 }}
-        transition={{ duration: reduce ? 0 : 0.6, ease: EASE }}
-      >
-        <i />
-        <i />
-        <i />
-      </motion.div>
+      {/* Tri-colour signal rail: three segments wipe in from the left, one after another. */}
+      <div className="ef-tri wl-tribar" aria-hidden="true">
+        {[0, 1, 2].map((index) => (
+          <motion.i
+            key={index}
+            initial={reduce ? false : { scaleX: 0 }}
+            animate={{ scaleX: 1 }}
+            transition={
+              reduce ? { duration: 0 } : { duration: 0.46, ease: MECH, delay: 0.04 + index * 0.07 }
+            }
+          />
+        ))}
+      </div>
 
       <header className="wl-topbar">
-        <motion.div className="wl-brand" {...wipeIn(reduce, 0.05, 0.34)}>
+        <motion.div className="wl-brand" {...wipeIn(reduce, 0.06, 0.34)}>
           <BrandMark />
           <span className="wl-brand-name">WORLDLOOM</span>
           <span className="wl-brand-rule" aria-hidden="true" />
           <span className="wl-brand-cn">织界</span>
         </motion.div>
 
-        <motion.p className="wl-meta" {...wipeIn(reduce, 0.1, 0.34)}>
+        <motion.p className="wl-meta" {...wipeIn(reduce, 0.11, 0.34)}>
           <span className="wl-meta-sq" aria-hidden="true" />
           <span className="num">{year}</span>
           <span className="wl-meta-sep" aria-hidden="true">
@@ -247,22 +302,40 @@ export function WelcomeScreen({
           </motion.p>
 
           <h1 className="wl-wordmark">
-            <motion.span className="wl-wordmark-solid" aria-hidden="true" {...driveIn(reduce, 0)}>
-              WORLDLOOM
+            <motion.span
+              className="wl-wordmark-solid"
+              aria-hidden="true"
+              {...driveIn(reduce, 0.02)}
+            >
+              {WORDMARK_LETTERS.map((letter, index) => (
+                <motion.span
+                  key={`${letter}-${index}`}
+                  className="wl-wm-l"
+                  initial={reduce ? false : { y: '0.42em', opacity: 0 }}
+                  animate={{ y: '0em', opacity: 1 }}
+                  transition={
+                    reduce
+                      ? { duration: 0 }
+                      : { duration: 0.46, ease: SNAP, delay: 0.12 + index * 0.034 }
+                  }
+                >
+                  {letter}
+                </motion.span>
+              ))}
             </motion.span>
             <span className="sr-only">WORLDLOOM 织界</span>
             <span className="wl-wordmark-row">
               <motion.span
                 className="wl-wordmark-hollow"
                 aria-hidden="true"
-                {...driveIn(reduce, 0.14)}
+                {...driveIn(reduce, 0.2)}
               >
                 织界
               </motion.span>
               <motion.span
                 className="wl-wordmark-side"
                 aria-hidden="true"
-                {...wipeIn(reduce, 0.26, 0.34, 'left')}
+                {...wipeIn(reduce, 0.32, 0.34, 'left')}
               >
                 <i className="wl-side-rule" />
                 <span>WORLD / LOOM</span>
@@ -271,13 +344,13 @@ export function WelcomeScreen({
             </span>
           </h1>
 
-          <motion.p className="wl-tagline" {...rise(reduce, 0.24, 0.36, 8)}>
+          <motion.p className="wl-tagline" {...rise(reduce, 0.26, 0.36, 8)}>
             面向
             <motion.span
               className="wl-mark"
               initial={reduce ? false : { backgroundSize: '0% 40%' }}
               animate={{ backgroundSize: '100% 40%' }}
-              transition={reduce ? { duration: 0 } : { duration: 0.42, ease: MECH, delay: 0.42 }}
+              transition={reduce ? { duration: 0 } : { duration: 0.42, ease: MECH, delay: 0.46 }}
             >
               长线世界设定与 IP 创作
             </motion.span>
@@ -292,6 +365,7 @@ export function WelcomeScreen({
               aria-busy={busy || undefined}
               onClick={onOpenFolder}
               {...rise(reduce, 0.3, 0.32, 8)}
+              {...press(reduce)}
             >
               <FolderOpen size={16} strokeWidth={2} aria-hidden="true" />
               <span>打开创作空间</span>
@@ -304,6 +378,7 @@ export function WelcomeScreen({
               disabled={busy}
               onClick={onCreateSample}
               {...rise(reduce, 0.34, 0.32, 8)}
+              {...press(reduce)}
             >
               <BookOpen size={15} strokeWidth={2} aria-hidden="true" />
               <span>载入示例世界</span>
@@ -320,6 +395,20 @@ export function WelcomeScreen({
               <span>模型设置</span>
             </motion.button>
 
+            {onOpenGuide && (
+              <motion.button
+                type="button"
+                className="wl-guide-link"
+                disabled={busy}
+                onClick={onOpenGuide}
+                {...rise(reduce, 0.42, 0.32, 8)}
+                {...press(reduce)}
+              >
+                <ListChecks size={14} strokeWidth={2} aria-hidden="true" />
+                <span>新手引导</span>
+              </motion.button>
+            )}
+
             <span className="wl-busy" role="status" aria-live="polite">
               {busy ? '正在打开，请稍候…' : ''}
             </span>
@@ -330,17 +419,17 @@ export function WelcomeScreen({
               <motion.h2
                 id="wl-recent-title"
                 className="ef-eyebrow wl-recent-eyebrow"
-                {...wipeIn(reduce, 0.38, 0.32)}
+                {...wipeIn(reduce, 0.4, 0.32)}
               >
                 RECENT
               </motion.h2>
-              <motion.span className="wl-recent-note" {...rise(reduce, 0.4, 0.3, 6)}>
+              <motion.span className="wl-recent-note" {...rise(reduce, 0.42, 0.3, 6)}>
                 最近项目
               </motion.span>
             </div>
 
             {recentCount === 0 ? (
-              <motion.p className="wl-empty" {...rise(reduce, 0.42, 0.34, 8)}>
+              <motion.p className="wl-empty" {...rise(reduce, 0.44, 0.34, 8)}>
                 还没有打开过创作空间。打开一个本地文件夹，或先载入示例世界看看织界如何工作。
               </motion.p>
             ) : (
@@ -348,7 +437,7 @@ export function WelcomeScreen({
                 {recentProjects.map((project, index) => (
                   <motion.li
                     key={`${project.root}-${index}`}
-                    {...wipeIn(reduce, 0.42 + Math.min(index, 4) * 0.038, 0.32)}
+                    {...wipeIn(reduce, 0.44 + Math.min(index, 4) * 0.036, 0.32)}
                   >
                     <button
                       type="button"
@@ -374,20 +463,34 @@ export function WelcomeScreen({
         </div>
 
         <motion.aside className="wl-art" {...wipeIn(reduce, 0.08, 0.52, 'right')}>
-          <div className="wl-art-stage">
-            {artState !== 'ok' && <LoomFallback />}
-            <img
-              className={`wl-art-img${artState === 'ok' ? ' is-loaded' : ''}`}
-              src="./brand/welcome-weave.svg"
-              alt=""
-              draggable={false}
-              onLoad={() => setArtState('ok')}
-              onError={() => setArtState('failed')}
-            />
-            <div className="wl-art-label">
+          <div
+            className="wl-art-stage"
+            onPointerMove={handleArtPointer}
+            onPointerLeave={resetArtParallax}
+            onPointerCancel={resetArtParallax}
+          >
+            <motion.div
+              className="wl-art-shift"
+              aria-hidden="true"
+              style={{ x: reduce ? 0 : artX, y: reduce ? 0 : artY }}
+            >
+              {artState !== 'ok' && <LoomFallback />}
+              <img
+                className={`wl-art-img${artState === 'ok' ? ' is-loaded' : ''}`}
+                src="./brand/welcome-weave.svg"
+                alt=""
+                draggable={false}
+                onLoad={() => setArtState('ok')}
+                onError={() => setArtState('failed')}
+              />
+            </motion.div>
+            <motion.div
+              className="wl-art-label"
+              style={{ x: reduce ? 0 : labelX, y: reduce ? 0 : labelY }}
+            >
               <span className="wl-art-label-sq" />
               <span>WORLD / LOOM</span>
-            </div>
+            </motion.div>
             {onPlayIdent && (
               <button
                 type="button"
@@ -424,6 +527,9 @@ export function WelcomeScreen({
               key={flow.no}
               className="wl-flow-item"
               {...wipeIn(reduce, 0.46 + index * 0.045, 0.32)}
+              whileHover={
+                reduce ? undefined : { y: -2, transition: { duration: 0.22, ease: SNAP } }
+              }
             >
               <span className="wl-flow-no num" aria-hidden="true">
                 {flow.no}

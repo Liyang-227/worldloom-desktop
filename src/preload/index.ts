@@ -70,6 +70,7 @@ const api: WorldloomApi = {
       ipcRenderer.invoke(IPC.filesWrite, root, filePath, content, expectedMtime),
     create: (input) => ipcRenderer.invoke(IPC.filesCreate, input),
     rename: (root, filePath, newName) => ipcRenderer.invoke(IPC.filesRename, root, filePath, newName),
+    move: (root, filePath, targetDir) => ipcRenderer.invoke(IPC.filesMove, root, filePath, targetDir),
     remove: (root, filePath) => ipcRenderer.invoke(IPC.filesRemove, root, filePath),
     search: (root, query) => ipcRenderer.invoke(IPC.filesSearch, root, query)
   },
@@ -81,6 +82,7 @@ const api: WorldloomApi = {
   agent: {
     chat: (input) => ipcRenderer.invoke(IPC.agentChat, input),
     abort: (requestId) => ipcRenderer.invoke(IPC.agentAbort, requestId),
+    listModels: (patch) => ipcRenderer.invoke(IPC.agentModels, patch),
     testConnection: (patch) => ipcRenderer.invoke(IPC.agentTest, patch),
     onEvent: (listener) => {
       if (typeof listener !== 'function') {
