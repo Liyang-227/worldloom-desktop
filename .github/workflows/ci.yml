@@ -20,6 +20,10 @@ jobs:
     timeout-minutes: 35
     env:
       FORCE_COLOR: "1"
+      # GitHub's Windows runner desktop is 1024×768, below the app's
+      # 1120×720 minimum. Scale the UI so Electron lays out at ≈1280×900
+      # logical pixels and the supported desktop layout is tested.
+      WORLDLOOM_E2E_SCALE: "0.8"
     steps:
       - name: Checkout
         uses: actions/checkout@v4

@@ -21,8 +21,31 @@ export async function launchWorldloom(extraEnv: Record<string, string> = {}): Pr
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'worldloom-e2e-'))
   const env = { ...process.env, WORLDLOOM_USER_DATA: userData, ...extraEnv }
   delete env.ELECTRON_RENDERER_URL
-  const app = await electron.launch({ args: ['.'], cwd: PROJECT_ROOT, env })
+  // CI runners start with a 1024×768 desktop, below the app's 1120×720
+  // minimum window. A 0.8 device scale gives the window ~1280×900 logical
+  // pixels so the real desktop layout (art plate, docked guide, split mode)
+  // is exercised instead of the below-minimum narrow fallback.
+  const args = ['.']
+  if (process.env.WORLDLOOM_E2E_SCALE) {
+    args.push(`--force-device-scale-factor=${process.env.WORLDLOOM_E2E_SCALE}`)
+  }
+  const app = await electron.launch({ args, cwd: PROJECT_ROOT, env })
   const page = await app.firstWindow()
+  // Local mirror of the CI logical viewport for reproducing runner geometry.
+  if (process.env.WORLDLOOM_E2E_VIEWPORT) {
+    const [width, height] = process.env.WORLDLOOM_E2E_VIEWPORT.split('x').map(Number)
+    if (width > 0 && height > 0) {
+      await app.evaluate(
+        ({ BrowserWindow }, size) => {
+          const win = BrowserWindow.getAllWindows()[0]
+          if (!win) return
+          win.setMinimumSize(320, 320)
+          win.setSize(size.width, size.height)
+        },
+        { width, height }
+      )
+    }
+  }
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`))
   page.on('console', (message) => {
