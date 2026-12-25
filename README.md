@@ -5,6 +5,8 @@
 [![Electron 39](https://img.shields.io/badge/Electron-39-111110.svg)](package.json)
 [![Node.js >= 24](https://img.shields.io/badge/Node.js-%3E%3D24-111110.svg)](package.json)
 [![Tests: 76 unit · 24 E2E](https://img.shields.io/badge/tests-76%20unit%20%C2%B7%2024%20E2E-111110.svg)](docs/verification.md)
+[![CI](https://github.com/Liyang-227/worldloom-desktop/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Liyang-227/worldloom-desktop/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/Liyang-227/worldloom-desktop?color=111110)](https://github.com/Liyang-227/worldloom-desktop/releases/latest)
 
 **面向长线世界设定与 IP 创作者的本地优先桌面智能体写作工作台。**
 Worldloom is a local-first desktop writing studio for long-form worldbuilding: your manuscripts are

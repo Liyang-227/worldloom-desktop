@@ -111,6 +111,7 @@
 | 片头高亮样式与全局 `mark` 冲突 | 高亮文字变黄块 | 类名改为 `.wl-boot-hl`，片头节奏与高亮位置重测 |
 | 重命名弹窗延迟聚焦吞掉前几个字符 / 关窗 E2E 点击竞态 | 输入与测试不稳定 | 延迟聚焦前检查用户输入与已聚焦面板；关窗点击等待真实 `close` 事件；`editor.spec.ts` 与 `window-close.spec.ts` 重复通过 |
 | 文档与实现漂移 | 使用说明失准 | README、架构、验证、发布、品牌手册统一为 v0.3.0；移除本机路径与个人邮箱；参考目录 `docs/endfield-ui-skill/` 不随仓库分发 |
+| Windows CI 8.3 短路径导致 4 项单测失败 | GitHub Actions 单测红灯（本机不可复现） | 5 处断言改用 `fs.realpathSync.native`（与主进程 `fs.realpath` 一致）；本地 76/76，CI 重跑通过 |
 
 ## 9. 已知限制
 

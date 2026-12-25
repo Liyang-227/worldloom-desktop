@@ -334,11 +334,11 @@ describe('WorkspaceService', () => {
     const ws = new WorkspaceService({ recent })
 
     const info = await ws.open(root)
-    expect(info.root).toBe(fs.realpathSync(root))
+    expect(info.root).toBe(fs.realpathSync.native(root))
     expect(info.name).toBe('workspace')
     expect(info.stats).toEqual({ files: 0, folders: 0, words: 0, characters: 0 })
     expect(recent.list()).toHaveLength(1)
-    expect(recent.list()[0].root).toBe(fs.realpathSync(root))
+    expect(recent.list()[0].root).toBe(fs.realpathSync.native(root))
 
     // opening again does not duplicate the recent entry
     await ws.open(root)
@@ -491,7 +491,7 @@ describe('WorkspaceService', () => {
 
     // revealing follows the same workspace-relative containment rules
     const revealInside = await ws.resolveRevealTarget(root, '01-人物/林栖.md')
-    expect(revealInside).toBe(fs.realpathSync(path.join(root, '01-人物', '林栖.md')))
+    expect(revealInside).toBe(fs.realpathSync.native(path.join(root, '01-人物', '林栖.md')))
     await expect(ws.resolveRevealTarget(root, '../outside.md')).rejects.toMatchObject({ code: 'INVALID_PATH' })
     await expect(ws.resolveRevealTarget(root, path.join(tmp, 'elsewhere.md'))).rejects.toMatchObject({
       code: 'INVALID_PATH'
@@ -608,7 +608,7 @@ describe('WorkspaceService', () => {
     const recent = new RecentStore({ dataDir: path.join(tmp, 'data') })
     const service = new WorkspaceService({ recent })
     const opened = await service.openProject(root)
-    expect(opened.info.root).toBe(fs.realpathSync(root))
+    expect(opened.info.root).toBe(fs.realpathSync.native(root))
     expect(opened.tree.map((n) => n.name)).toEqual(['sub', 'a.md', 'b.txt'])
     expect(opened.recentProjects).toHaveLength(1)
     const refreshed = await service.refreshProject(root)
@@ -635,7 +635,7 @@ describe('WorkspaceService', () => {
 
     const removed = await ws.removeEntry(root, '03-人物/林栖.md')
     expect(trashed).toHaveLength(1)
-    expect(trashed[0]).toBe(path.join(fs.realpathSync(root), '03-人物', '林栖.md'))
+    expect(trashed[0]).toBe(path.join(fs.realpathSync.native(root), '03-人物', '林栖.md'))
     expect(fs.existsSync(path.join(root, '03-人物', '林栖.md'))).toBe(false)
     expect(removed.tree.some((n) => n.name === '03-人物')).toBe(true)
 
