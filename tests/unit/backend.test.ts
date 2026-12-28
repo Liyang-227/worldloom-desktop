@@ -261,7 +261,7 @@ describe('path safety (shared/paths + normalizeProposalPath)', () => {
     expect(sanitizeRelativePath('/')).toBeNull()
   })
 
-  it('validates allowed extensions and entry names', () => {
+  it('validates editable vs readable extensions and entry names', () => {
     expect(isAllowedFileName('a.md')).toBe(true)
     expect(isAllowedFileName('README.MARKDOWN')).toBe(true)
     expect(isAllowedFileName('notes.txt')).toBe(true)
@@ -272,7 +272,11 @@ describe('path safety (shared/paths + normalizeProposalPath)', () => {
     expect(fileKindFor('x.md')).toBe('markdown')
     expect(fileKindFor('x.markdown')).toBe('markdown')
     expect(fileKindFor('x.txt')).toBe('text')
-    expect(fileKindFor('x.json')).toBeNull()
+    expect(fileKindFor('x.json')).toBe('code')
+    expect(fileKindFor('x.docx')).toBe('document')
+    expect(fileKindFor('x.pdf')).toBe('pdf')
+    expect(fileKindFor('x.png')).toBe('image')
+    expect(fileKindFor('x.exe')).toBeNull()
 
     expect(sanitizeNewName('林栖.md')).toBe('林栖.md')
     expect(sanitizeNewName('  人物  ')).toBe('人物')
@@ -351,7 +355,7 @@ describe('WorkspaceService', () => {
     await expect(ws.open('   ')).rejects.toThrow('工作区路径不能为空')
   })
 
-  it('builds a stable tree with only md/markdown/txt files, ignoring dot dirs, node_modules and .git', async () => {
+  it('builds a stable tree with readable formats, ignoring dot dirs, node_modules and .git', async () => {
     const tmp = makeTempDir()
     const root = path.join(tmp, 'ws')
     writeFileDeep(root, 'z.md', '# z')
@@ -371,6 +375,8 @@ describe('WorkspaceService', () => {
       'folder:a-folder',
       'folder:b-folder',
       'file:a.md',
+      'file:ignored.json',
+      'file:image.png',
       'file:m.txt',
       'file:z.md'
     ])
@@ -384,9 +390,9 @@ describe('WorkspaceService', () => {
     expect(typeof deepFile?.mtime).toBe('number')
     const txt = tree.find((n) => n.name === 'm.txt')
     expect(txt?.fileKind).toBe('text')
+    expect(tree.find((n) => n.name === 'ignored.json')?.fileKind).toBe('code')
+    expect(tree.find((n) => n.name === 'image.png')?.fileKind).toBe('image')
     const json = JSON.stringify(tree)
-    expect(json).not.toContain('ignored.json')
-    expect(json).not.toContain('image.png')
     expect(json).not.toContain('.hidden')
     expect(json).not.toContain('node_modules')
     expect(json).not.toContain('.git')
@@ -509,7 +515,7 @@ describe('WorkspaceService', () => {
     await expect(ws.writeFile(root, '01-人物', 'x')).rejects.toMatchObject({ code: 'UNSUPPORTED_TYPE' })
   })
 
-  it('reads files with UTF-8 content and rejects missing / unsupported / unsafe paths', async () => {
+  it('reads UTF-8 and code files, and rejects missing / unsupported / unsafe paths', async () => {
     const tmp = makeTempDir()
     const root = path.join(tmp, 'ws')
     writeFileDeep(root, '目录/中文.md', '第一行\n第二行 🌊\n')
@@ -526,7 +532,10 @@ describe('WorkspaceService', () => {
     fs.mkdirSync(path.join(root, 'sub.md'))
     await expect(ws.readFile(root, 'sub.md')).rejects.toMatchObject({ code: 'NOT_A_FILE' })
     fs.writeFileSync(path.join(root, 'data.json'), '{}', 'utf8')
-    await expect(ws.readFile(root, 'data.json')).rejects.toMatchObject({ code: 'UNSUPPORTED_TYPE' })
+    const json = await ws.readFile(root, 'data.json')
+    expect(json).toMatchObject({ path: 'data.json', content: '{}', fileKind: 'code', readOnly: true })
+    fs.writeFileSync(path.join(root, 'archive.exe'), 'MZ', 'utf8')
+    await expect(ws.readFile(root, 'archive.exe')).rejects.toMatchObject({ code: 'UNSUPPORTED_TYPE' })
     await expect(ws.readFile(root, '../outside.md')).rejects.toMatchObject({ code: 'INVALID_PATH' })
   })
 
@@ -558,7 +567,7 @@ describe('WorkspaceService', () => {
     expect(fs.existsSync(path.join(root, '03-人物'))).toBe(false)
   })
 
-  it('searches case-insensitively with line/column/preview/match and a 200-hit cap', async () => {
+  it('searches text/code case-insensitively with line/column/preview/match and a 200-hit cap', async () => {
     const tmp = makeTempDir()
     const root = path.join(tmp, 'ws')
     writeFileDeep(root, 'a.md', '第一行\n林栖是织师。她听线。\nLin Qi 来自白盐滩')
@@ -569,12 +578,12 @@ describe('WorkspaceService', () => {
     const ws = new WorkspaceService()
 
     const cn = await ws.search(root, '林栖')
-    expect(cn).toHaveLength(1)
+    expect(cn.map((hit) => hit.path)).toEqual(['a.md', 'data.json'])
     expect(cn[0]).toMatchObject({ path: 'a.md', line: 2, column: 1, match: '林栖' })
     expect(cn[0].preview).toContain('林栖是织师')
 
     const lower = await ws.search(root, 'lin qi')
-    expect(lower.map((h) => h.path).sort()).toEqual(['a.md', 'sub/b.txt'])
+    expect(lower.map((h) => h.path).sort()).toEqual(['a.md', 'data.json', 'sub/b.txt'])
     const second = lower.find((h) => h.path === 'sub/b.txt')
     expect(second).toMatchObject({ line: 1, column: 6, match: 'LIN QI' })
 
@@ -663,13 +672,24 @@ describe('SettingsStore', () => {
     const store = new SettingsStore({ dataDir })
     expect(store.getSettings()).toEqual({
       theme: 'system',
-      agent: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', temperature: 0.7, hasApiKey: false },
+      agent: {
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-flash',
+        temperature: 0.7,
+        hasApiKey: false,
+        contextWindow: 65536,
+        webSearchEnabled: true,
+        visionEnabled: true
+      },
       onboarding: { dismissed: false, workspace: false, write: false, model: false, chat: false, review: false }
     })
     expect(store.getAgentConfig()).toEqual({
       baseUrl: 'https://api.deepseek.com',
       model: 'deepseek-flash',
       temperature: 0.7,
+      contextWindow: 65536,
+      webSearchEnabled: true,
+      visionEnabled: true,
       apiKey: null
     })
   })
@@ -1317,7 +1337,12 @@ describe('AgentService.chat', () => {
     expect(events[events.length - 2]).toEqual({
       type: 'usage',
       requestId: 'req-flow',
-      usage: { promptTokens: 450, completionTokens: 90 }
+      usage: expect.objectContaining({
+        promptTokens: 450,
+        completionTokens: 90,
+        rounds: 3,
+        toolCalls: 2
+      })
     })
     expect(events.filter((e) => e.type === 'start')).toHaveLength(1)
     expect(events.filter((e) => e.type === 'done')).toHaveLength(1)
@@ -1389,7 +1414,8 @@ describe('AgentService.chat', () => {
         'find_files',
         'get_editor_context',
         'propose_file',
-        'propose_edit'
+        'propose_edit',
+        'web_search'
       ])
     }
 
@@ -1471,7 +1497,16 @@ describe('AgentService.chat', () => {
     // one usage event per turn, accumulated across tool rounds:
     // tool round (20/10) + final answer round (11/7) = 31/17
     const usage = events.find((e) => e.type === 'usage')
-    expect(usage).toEqual({ type: 'usage', requestId: 'req-append', usage: { promptTokens: 31, completionTokens: 17 } })
+    expect(usage).toEqual({
+      type: 'usage',
+      requestId: 'req-append',
+      usage: expect.objectContaining({
+        promptTokens: 31,
+        completionTokens: 17,
+        rounds: 2,
+        toolCalls: 2
+      })
+    })
   })
 
   it('allows any number of proposals in one turn (no per-turn proposal cap)', async () => {
@@ -1709,13 +1744,19 @@ describe('AgentService.chat', () => {
     const { agent, root } = fixture
     const { result, events } = await runChat(agent, chatInput(root, { requestId: 'req-thinking' }))
     expect(result.content).toBe('答案如下')
-    expect(events.filter((e) => e.type !== 'start' && e.type !== 'done').map((e) => `${e.type}:${e.requestId}`)).toEqual([
+    expect(
+      events
+        .filter((e) => !['start', 'done', 'usage'].includes(e.type))
+        .map((e) => `${e.type}:${e.requestId}`)
+    ).toEqual([
       'thinking:req-thinking',
       'thinking:req-thinking',
       'delta:req-thinking',
       'delta:req-thinking'
     ])
-    expect(events.some((e) => e.type === 'usage')).toBe(false) // no usage in the stream
+    // usage is now always reported, even when the stream carries no usage chunk
+    const usage = events.find((e) => e.type === 'usage')
+    expect(usage).toMatchObject({ type: 'usage', requestId: 'req-thinking' })
     expect(events[events.length - 1]).toMatchObject({ type: 'done', aborted: false })
   })
 
@@ -2303,8 +2344,9 @@ describe('AgentService v0.3 tools (find_files / editor context / propose_edit)',
     expect(system).toContain('雾海不是海。')
     const userMessage = firstMessages[firstMessages.length - 1]
     expect(userMessage.role).toBe('user')
-    expect(userMessage.content).toContain('当前编辑器状态')
-    expect(userMessage.content.endsWith('请扩写世界观。')).toBe(true)
+    // v0.4: the editor snapshot lives in the system prompt only; the user turn stays clean.
+    expect(userMessage.content).toBe('请扩写世界观。')
+    expect(userMessage.content).not.toContain('当前编辑器状态')
     const finished = toolEventsOf(events).filter((t) => t.status !== 'running')
     expect(finished.map((t) => `${t.name}:${t.status}`)).toEqual(['get_editor_context:done'])
     const secondMessages = requests[1].body.messages as Array<{ role: string; content: string }>

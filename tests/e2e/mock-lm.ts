@@ -10,6 +10,8 @@ export interface MockScenario {
   rationale?: string
   /** Text streamed in the final assistant round. */
   finalText?: string
+  /** Optional reasoning_content streamed before the first tool round. */
+  reasoningText?: string
 }
 
 interface LoggedRequest {
@@ -149,6 +151,13 @@ export class MockLmServer {
 
     await pause()
     chunk({ role: 'assistant', content: '' })
+
+    if (scenario.reasoningText && toolRounds === 0) {
+      for (const piece of splitIntoPieces(scenario.reasoningText)) {
+        await pause()
+        chunk({ reasoning_content: piece })
+      }
+    }
 
     if (toolRounds === 0) {
       const call = {

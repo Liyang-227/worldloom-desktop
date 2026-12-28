@@ -36,6 +36,7 @@ import type {
   ChatMessage,
   ChatSession,
   EditorContextSnapshot,
+  ExternalFileAttachment,
   FileContent,
   FileProposal,
   OnboardingProgress,
@@ -65,9 +66,9 @@ import './styles/app.css'
 const SIDEBAR_MIN = 220
 const SIDEBAR_MAX = 430
 const SIDEBAR_DEFAULT = 272
-const AGENT_MIN = 320
-const AGENT_MAX = 580
-const AGENT_DEFAULT = 408
+const AGENT_MIN = 340
+const AGENT_MAX = 960
+const AGENT_DEFAULT = 448
 
 const COLLAPSE_SIDEBAR_KEY = 'wl.sidebarOpen'
 const COLLAPSE_AGENT_KEY = 'wl.agentOpen'
@@ -91,6 +92,23 @@ const EMPTY_EDITOR_CONTEXT: EditorContextSnapshot = {
   cursorLine: 1,
   cursorColumn: 1,
   openPaths: []
+}
+
+/** v0.4: 将主进程读取结果（含文档/图片/代码等只读格式）映射到编辑器标签字段。 */
+function tabFieldsFromFile(file: FileContent): Partial<EditorTab> {
+  const kind = file.fileKind ?? 'markdown'
+  return {
+    fileKind: kind,
+    readOnly: file.readOnly ?? (kind !== 'markdown' && kind !== 'text'),
+    note: file.note,
+    dataUrl: file.dataUrl,
+    mediaType: file.mediaType,
+    truncated: file.truncated,
+    saveError: null,
+    saveErrorCode: null,
+    saveAttempts: 0,
+    nextRetryAt: undefined
+  }
 }
 
 type BusyKind = 'pick' | 'sample' | 'recent' | 'refresh' | null
@@ -197,6 +215,11 @@ function makeSessionTitle(prompt: string): string {
 
 function saveKey(root: string, path: string): string {
   return `${root}\u0000${path}`
+}
+
+/** Exponential backoff for failed autosaves: 2s, 4s, 8s … capped at 60s. */
+function retryDelayFor(attempts: number): number {
+  return Math.min(60_000, 2_000 * 2 ** Math.max(0, attempts - 1))
 }
 
 function ToastStack({
@@ -317,6 +340,8 @@ export default function App(): React.JSX.Element {
   const applyingRef = useRef<string | null>(null)
   const abortTimerRef = useRef<number | null>(null)
   const savePromisesRef = useRef(new Map<string, Promise<boolean>>())
+  const sessionSaveQueueRef = useRef(new Map<string, Promise<boolean>>())
+  const sessionSaveFailedRef = useRef(new Set<string>())
   const toastTimers = useRef(new Map<string, number>())
   const projectEpochRef = useRef(0)
   const settingsRef = useRef<AppSettings | null>(null)
@@ -409,6 +434,40 @@ export default function App(): React.JSX.Element {
     toastTimers.current.set(id, timer)
   }, [])
 
+  /**
+   * Serialize session writes per workspace + session id. Streaming updates and
+   * rapid pin/rename/delete actions can otherwise finish out of order and let
+   * an older snapshot win. Failures are reported once per streak and the
+   * returned promise never rejects (like saveTab), so callers can fire-and-forget.
+   */
+  const persistSession = useCallback(
+    (root: string, session: ChatSession): Promise<boolean> => {
+      const key = `${root}\u0000${session.id}`
+      const previous = sessionSaveQueueRef.current.get(key) ?? Promise.resolve(true)
+      const task = previous.then(async (): Promise<boolean> => {
+        try {
+          await window.worldloom.sessions.save(root, session)
+          if (sessionSaveFailedRef.current.delete(key)) {
+            pushToast('对话记录已恢复写入本地。', 'info')
+          }
+          return true
+        } catch (cause) {
+          if (!sessionSaveFailedRef.current.has(key)) {
+            sessionSaveFailedRef.current.add(key)
+            pushToast(`保存对话记录失败：${errorMessage(cause, '本地写入失败。')}`, 'error')
+          }
+          return false
+        }
+      })
+      sessionSaveQueueRef.current.set(key, task)
+      void task.finally(() => {
+        if (sessionSaveQueueRef.current.get(key) === task) sessionSaveQueueRef.current.delete(key)
+      })
+      return task
+    },
+    [pushToast]
+  )
+
   const markOnboarding = useCallback(
     (patch: Partial<OnboardingProgress>) => {
       const current = settingsRef.current
@@ -497,6 +556,7 @@ export default function App(): React.JSX.Element {
           path,
           (tab) => ({
             ...tab,
+            ...tabFieldsFromFile(file),
             content: file.content,
             savedContent: file.content,
             mtime: file.mtime,
@@ -531,8 +591,26 @@ export default function App(): React.JSX.Element {
       if (!root) return false
       const tab = tabsRef.current.find((item) => item.path === path)
       if (!tab || tab.loading) return false
+      if (tab.readOnly) return false
       if (tab.conflict && !options.force) return false
-      if (!tab.dirty && !options.force) return true
+      if (!tab.dirty && !options.force) {
+        // A manual retry after a successful fallback save (or a late retry
+        // timer that lost its dirty state) must clear the stale error banner.
+        if (tab.saveError) {
+          patchTab(
+            path,
+            (current) => ({
+              ...current,
+              saveError: null,
+              saveErrorCode: null,
+              saveAttempts: 0,
+              nextRetryAt: undefined
+            }),
+            root
+          )
+        }
+        return true
+      }
 
       const sent = tab.content
       const expectedMtime = options.force ? undefined : tab.mtime
@@ -553,6 +631,10 @@ export default function App(): React.JSX.Element {
               dirty: current.content !== sent,
               saving: false,
               conflict: null,
+              saveError: null,
+              saveErrorCode: null,
+              saveAttempts: 0,
+              nextRetryAt: undefined,
               loading: false
             }),
             root
@@ -566,6 +648,10 @@ export default function App(): React.JSX.Element {
             (current) => ({
               ...current,
               saving: false,
+              saveError: null,
+              saveErrorCode: null,
+              saveAttempts: 0,
+              nextRetryAt: undefined,
               conflict: '稿件在磁盘上已发生变化。请对比后选择「覆盖保存」或「重新载入」。'
             }),
             root
@@ -573,13 +659,42 @@ export default function App(): React.JSX.Element {
           pushToast(`《${basename(path)}》在磁盘上已发生变化，未保存。`, 'error')
           return false
         }
-        patchTab(path, (current) => ({ ...current, saving: false }), root)
-        pushToast(`保存《${basename(path)}》失败：${result.error ?? '未知错误'}`, 'error')
+        const message = result.error ?? '未知错误'
+        const attempts = (tab.saveAttempts ?? 0) + 1
+        const nextRetryAt = Date.now() + retryDelayFor(attempts)
+        patchTab(
+          path,
+          (current) => ({
+            ...current,
+            saving: false,
+            saveError: message,
+            saveErrorCode: result.errorCode ?? null,
+            saveAttempts: attempts,
+            nextRetryAt
+          }),
+          root
+        )
+        // Only the first failure (or a changed error) raises a toast; automatic retries stay quiet.
+        if (!tab.saveError) pushToast(`保存《${basename(path)}》失败：${message}`, 'error')
         return false
       } catch (cause) {
         if (projectRef.current?.root === root) {
-          patchTab(path, (current) => ({ ...current, saving: false }), root)
-          pushToast(`保存《${basename(path)}》失败：${errorMessage(cause, '写入稿件失败。')}`, 'error')
+          const message = errorMessage(cause, '写入稿件失败。')
+          const attempts = (tab.saveAttempts ?? 0) + 1
+          const nextRetryAt = Date.now() + retryDelayFor(attempts)
+          patchTab(
+            path,
+            (current) => ({
+              ...current,
+              saving: false,
+              saveError: message,
+              saveErrorCode: null,
+              saveAttempts: attempts,
+              nextRetryAt
+            }),
+            root
+          )
+          if (!tab.saveError) pushToast(`保存《${basename(path)}》失败：${message}`, 'error')
         }
         return false
       }
@@ -616,8 +731,8 @@ export default function App(): React.JSX.Element {
           continue
         }
         const tab = tabsRef.current.find((item) => item.path === path)
-        if (!tab) return false
-        if (tab.loading || tab.conflict) return false
+      if (!tab) return false
+      if (tab.loading || tab.conflict || tab.readOnly) return false
         if (!tab.dirty) return true
         const ok = await saveTab(path)
         if (!ok) return false
@@ -632,19 +747,32 @@ export default function App(): React.JSX.Element {
     async (path: string) => {
       const root = projectRef.current?.root
       if (!root) return
+      const snapshot = tabsRef.current.find((item) => item.path === path)
       try {
         const file = await window.worldloom.files.read(root, path)
         if (projectRef.current?.root !== root) return
+        const current = tabsRef.current.find((item) => item.path === path)
+        if (current && snapshot && current.content !== snapshot.content) {
+          // The author kept typing while the disk read was in flight; never
+          // clobber those newer edits with stale disk content.
+          pushToast(`《${basename(path)}》在载入期间有新的修改，已保留你的内容。`, 'info')
+          return
+        }
         patchTab(
           path,
           (tab) => ({
             ...tab,
+            ...tabFieldsFromFile(file),
             content: file.content,
             savedContent: file.content,
             mtime: file.mtime,
             dirty: false,
             saving: false,
             conflict: null,
+            saveError: null,
+            saveErrorCode: null,
+            saveAttempts: 0,
+            nextRetryAt: undefined,
             loading: false
           }),
           root
@@ -662,8 +790,16 @@ export default function App(): React.JSX.Element {
   const handleChange = useCallback(
     (path: string, value: string) => {
       const before = tabsRef.current.find((tab) => tab.path === path)
+      if (before?.readOnly) return
       const dirty = before ? value !== before.savedContent : false
-      patchTab(path, (tab) => ({ ...tab, content: value, dirty: value !== tab.savedContent }))
+      patchTab(path, (tab) => ({
+        ...tab,
+        content: value,
+        dirty: value !== tab.savedContent,
+        saveError: null,
+        saveErrorCode: null,
+        nextRetryAt: undefined
+      }))
       if (dirty) markOnboarding({ write: true })
     },
     [markOnboarding, patchTab]
@@ -780,9 +916,9 @@ export default function App(): React.JSX.Element {
           )
         }
       })
-      if (updated) void window.worldloom.sessions.save(current.root, updated).catch(() => undefined)
+      if (updated) void persistSession(current.root, updated)
     },
-    [mutateStreamMessage]
+    [mutateStreamMessage, persistSession]
   )
 
   useEffect(() => {
@@ -833,6 +969,10 @@ export default function App(): React.JSX.Element {
         mutateStreamMessage(current, (message) => ({ ...message, usage: event.usage }))
         return
       }
+      if (event.type === 'context') {
+        mutateStreamMessage(current, (message) => ({ ...message, contextNotice: event.notice }))
+        return
+      }
       if (event.type === 'done') {
         finishStreaming(current.requestId, { content: event.content, aborted: event.aborted })
         return
@@ -864,7 +1004,7 @@ export default function App(): React.JSX.Element {
   }, [finishStreaming])
 
   const handleSend = useCallback(
-    async (rawPrompt: string) => {
+    async (rawPrompt: string, attachments: ExternalFileAttachment[] = []) => {
       const root = projectRef.current?.root
       const prompt = rawPrompt.trim()
       if (!root || !prompt || sendingRef.current || streamingRef.current) return
@@ -885,8 +1025,12 @@ export default function App(): React.JSX.Element {
           if (active.dirty) {
             const ok = await flushTab(active.path)
             if (!ok) {
-              pushToast('当前稿件未能保存，消息尚未发送。请先处理保存问题。', 'error')
-              return
+              // v0.4: 写盘失败不阻塞对话，但必须如实告知：磁盘仍是旧内容，
+              // 协作者只能通过编辑器快照看到最新的未保存修改。
+              pushToast(
+                '当前稿件保存失败，磁盘上仍是旧内容；本次对话会使用编辑器中的未保存快照作为上下文。',
+                'error'
+              )
             }
           }
           if (projectRef.current?.root !== root) return
@@ -898,19 +1042,17 @@ export default function App(): React.JSX.Element {
         const existing = activeId ? sessionsRef.current.find((session) => session.id === activeId) ?? null : null
         const sessionId = existing?.id ?? crypto.randomUUID()
         const requestId = crypto.randomUUID()
-        const attached = Array.from(
-          new Set([
-            ...(activePathRef.current ? [activePathRef.current] : []),
-            ...contextFilesRef.current
-          ])
-        )
+        // v0.4: 当前稿件不再自动附上；只发送用户手动选择的参考稿。
+        const attached = Array.from(new Set(contextFilesRef.current))
         const contextPayload = attached.length > 0 ? attached : undefined
+        const attachmentPayload = attachments.length > 0 ? attachments : undefined
         const userMessage: ChatMessage = {
           id: crypto.randomUUID(),
           role: 'user',
           content: prompt,
           createdAt: now,
-          contextFiles: contextPayload
+          contextFiles: contextPayload,
+          attachments: attachmentPayload
         }
         const assistantMessage: ChatMessage = {
           id: crypto.randomUUID(),
@@ -940,7 +1082,7 @@ export default function App(): React.JSX.Element {
           existing ? previous.map((session) => (session.id === sessionId ? nextSession : session)) : [nextSession, ...previous]
         )
         commitActiveSessionId(sessionId)
-        void window.worldloom.sessions.save(root, nextSession).catch(() => undefined)
+        void persistSession(root, nextSession)
 
         const streamState: StreamingState = {
           requestId,
@@ -958,7 +1100,8 @@ export default function App(): React.JSX.Element {
             prompt,
             history,
             contextFiles: contextPayload,
-            editorContext: editorContextRef.current
+            editorContext: editorContextRef.current,
+            attachments: attachmentPayload
           })
           .then((result) => {
             if (streamingRef.current?.requestId === requestId) {
@@ -976,7 +1119,7 @@ export default function App(): React.JSX.Element {
         sendingRef.current = false
       }
     },
-    [commitActiveSessionId, commitSessions, finishStreaming, flushTab, markOnboarding, pushToast]
+    [commitActiveSessionId, commitSessions, finishStreaming, flushTab, markOnboarding, persistSession, pushToast]
   )
 
   const handleSelectSession = useCallback(
@@ -1016,6 +1159,11 @@ export default function App(): React.JSX.Element {
         void window.worldloom.agent.abort(requestId).catch(() => undefined)
       }
       try {
+        // Let any in-flight save for this session (e.g. the aborted stream's
+        // final snapshot) land before removing the file, otherwise the queued
+        // save could recreate a session the author just deleted.
+        const pendingSave = sessionSaveQueueRef.current.get(`${root}\u0000${id}`)
+        if (pendingSave) await pendingSave
         await window.worldloom.sessions.remove(root, id)
         if (projectRef.current?.root !== root) return
         const remaining = sessionsRef.current
@@ -1033,6 +1181,31 @@ export default function App(): React.JSX.Element {
       }
     },
     [commitActiveSessionId, commitSessions, finishStreaming, pushToast]
+  )
+
+  const handleTogglePinSession = useCallback(
+    (id: string, pinned: boolean) => {
+      const root = projectRef.current?.root
+      const session = sessionsRef.current.find((item) => item.id === id)
+      if (!root || !session) return
+      const updated: ChatSession = { ...session, pinned: pinned || undefined }
+      commitSessions((previous) => previous.map((item) => (item.id === id ? updated : item)))
+      void persistSession(root, updated)
+    },
+    [commitSessions, persistSession]
+  )
+
+  const handleRenameSession = useCallback(
+    (id: string, rawTitle: string) => {
+      const root = projectRef.current?.root
+      const title = rawTitle.trim().slice(0, 60)
+      const session = sessionsRef.current.find((item) => item.id === id)
+      if (!root || !session || !title) return
+      const updated: ChatSession = { ...session, title }
+      commitSessions((previous) => previous.map((item) => (item.id === id ? updated : item)))
+      void persistSession(root, updated)
+    },
+    [commitSessions, persistSession]
   )
 
   /* ------------------------------- workspace ---------------------------------- */
@@ -1128,10 +1301,10 @@ export default function App(): React.JSX.Element {
               }
         )
       }))
-      if (updated) void window.worldloom.sessions.save(root, updated).catch(() => undefined)
+      if (updated) void persistSession(root, updated)
       return updated
     },
-    [mutateSession]
+    [mutateSession, persistSession]
   )
 
   const handleApplyProposal = useCallback(
@@ -1228,6 +1401,7 @@ export default function App(): React.JSX.Element {
             proposal.path,
             (tab) => ({
               ...tab,
+              ...tabFieldsFromFile(file),
               content: file.content,
               savedContent: file.content,
               mtime: file.mtime,
@@ -1246,6 +1420,7 @@ export default function App(): React.JSX.Element {
                   ...previous,
                   {
                     path: proposal.path,
+                    ...tabFieldsFromFile(file),
                     content: file.content,
                     savedContent: file.content,
                     mtime: file.mtime,
@@ -1870,12 +2045,21 @@ export default function App(): React.JSX.Element {
     // is in flight, so the manuscripts listed in the prompt stay accurate until
     // the author makes an explicit choice.
     if (!projectRoot || busy !== null || openPrompt !== null || closePromptOpen) return
-    const pending = tabs.filter((tab) => tab.dirty && !tab.saving && !tab.conflict && !tab.loading)
+    const now = Date.now()
+    const pending = tabs.filter(
+      (tab) =>
+        tab.dirty &&
+        !tab.saving &&
+        !tab.conflict &&
+        !tab.loading &&
+        !tab.readOnly &&
+        (!tab.saveError || now >= (tab.nextRetryAt ?? 0))
+    )
     if (pending.length === 0) return
     const timers = pending.map((tab) =>
       window.setTimeout(() => {
         void saveTab(tab.path)
-      }, 1100)
+      }, tab.saveError ? Math.max(0, (tab.nextRetryAt ?? now) - now) : 1100)
     )
     return () => timers.forEach((timer) => window.clearTimeout(timer))
   }, [busy, closePromptOpen, openPrompt, projectRoot, saveTab, tabs])
@@ -1893,7 +2077,16 @@ export default function App(): React.JSX.Element {
     const flushVisible = () => {
       if (busyRef.current) return
       for (const tab of tabsRef.current) {
-        if (tab.dirty && !tab.saving && !tab.conflict && !tab.loading) void saveTab(tab.path)
+        if (
+          tab.dirty &&
+          !tab.saving &&
+          !tab.conflict &&
+          !tab.loading &&
+          !tab.readOnly &&
+          (!tab.saveError || Date.now() >= (tab.nextRetryAt ?? 0))
+        ) {
+          void saveTab(tab.path)
+        }
       }
     }
     const onVisibilityChange = () => {
@@ -1935,6 +2128,8 @@ export default function App(): React.JSX.Element {
         ? { tone: 'danger', label: '保存冲突 · 待处理' }
         : activeTab.saving
           ? { tone: 'busy', label: '正在保存…' }
+          : activeTab.saveError && activeTab.dirty
+            ? { tone: 'danger', label: '保存失败 · 内容尚未写入磁盘' }
           : activeTab.dirty
             ? { tone: 'busy', label: '未保存 · 即将自动保存' }
             : { tone: 'ok', label: '已保存' }
@@ -2367,6 +2562,7 @@ export default function App(): React.JSX.Element {
               onClose={handleCloseTab}
               onActivate={handleActivate}
               onResolveConflict={handleResolveConflict}
+              onRetrySave={handleSave}
               onContextChange={handleEditorContext}
             />
           </main>
@@ -2398,6 +2594,8 @@ export default function App(): React.JSX.Element {
                   projectFiles={projectFiles}
                   sessions={sessions}
                   activeSession={activeSession}
+                  contextWindow={settings?.agent.contextWindow ?? 65536}
+                  activeFileEditable={activeTab?.readOnly !== true}
                   streaming={streaming}
                   applyingProposalId={applyingProposalId}
                   onClose={() => setAgentOpen(false)}
@@ -2406,8 +2604,15 @@ export default function App(): React.JSX.Element {
                   onDeleteSession={(id) => {
                     void handleDeleteSession(id)
                   }}
-                  onSend={(prompt) => {
-                    void handleSend(prompt)
+                  onTogglePinSession={handleTogglePinSession}
+                  onRenameSession={handleRenameSession}
+                  onAttachActive={() => {
+                    if (activePath && !contextFilesRef.current.includes(activePath)) {
+                      commitContextFiles([...contextFilesRef.current, activePath])
+                    }
+                  }}
+                  onSend={(prompt, attachments) => {
+                    void handleSend(prompt, attachments)
                   }}
                   onAbort={handleAbort}
                   onSetContext={(files) => commitContextFiles(files)}
@@ -2454,7 +2659,7 @@ export default function App(): React.JSX.Element {
               <span className="wl-status-model">{modelLabel}</span>
             </span>
             <span className="wl-status-sep" aria-hidden="true" />
-            <span className="mono wl-status-ver">v{version || '0.3.0'}</span>
+            <span className="mono wl-status-ver">v{version || '0.4.0'}</span>
           </div>
         </footer>
 

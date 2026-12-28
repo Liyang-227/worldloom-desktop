@@ -127,7 +127,8 @@ test('first-run journey: boot splash → welcome → five-step guide → editor-
     'find_files',
     'get_editor_context',
     'propose_file',
-    'propose_edit'
+    'propose_edit',
+    'web_search'
   ])
   const systemText = firstRequest.messages
     .filter((message) => message.role === 'system')

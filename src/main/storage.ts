@@ -81,6 +81,9 @@ interface PersistedAgentSettings {
   baseUrl: string
   model: string
   temperature: number
+  contextWindow: number
+  webSearchEnabled: boolean
+  visionEnabled: boolean
   /** Base64 safeStorage ciphertext; never plaintext. */
   apiKeyEncrypted?: string
 }
@@ -107,6 +110,18 @@ export interface AgentRuntimeConfig {
   model: string
   temperature: number
   apiKey: string | null
+  contextWindow: number
+  webSearchEnabled: boolean
+  visionEnabled: boolean
+}
+
+export const DEFAULT_CONTEXT_WINDOW = 65_536
+export const MIN_CONTEXT_WINDOW = 8_192
+export const MAX_CONTEXT_WINDOW = 2_000_000
+
+function clampContextWindow(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_CONTEXT_WINDOW
+  return Math.min(MAX_CONTEXT_WINDOW, Math.max(MIN_CONTEXT_WINDOW, Math.round(value)))
 }
 
 /**
@@ -139,7 +154,10 @@ export class SettingsStore {
       agent: {
         baseUrl: DEFAULT_AGENT_BASE_URL,
         model: DEFAULT_AGENT_MODEL,
-        temperature: DEFAULT_AGENT_TEMPERATURE
+        temperature: DEFAULT_AGENT_TEMPERATURE,
+        contextWindow: DEFAULT_CONTEXT_WINDOW,
+        webSearchEnabled: true,
+        visionEnabled: true
       },
       onboarding: defaultOnboarding()
     }
@@ -168,6 +186,15 @@ export class SettingsStore {
       if (typeof agent.temperature === 'number') {
         result.agent.temperature = clampTemperature(agent.temperature)
       }
+      if (typeof agent.contextWindow === 'number') {
+        result.agent.contextWindow = clampContextWindow(agent.contextWindow)
+      }
+      if (typeof agent.webSearchEnabled === 'boolean') {
+        result.agent.webSearchEnabled = agent.webSearchEnabled
+      }
+      if (typeof agent.visionEnabled === 'boolean') {
+        result.agent.visionEnabled = agent.visionEnabled
+      }
       if (typeof agent.apiKeyEncrypted === 'string' && agent.apiKeyEncrypted) {
         result.agent.apiKeyEncrypted = agent.apiKeyEncrypted
       }
@@ -187,7 +214,10 @@ export class SettingsStore {
       baseUrl: this.data.agent.baseUrl,
       model: this.data.agent.model,
       temperature: this.data.agent.temperature,
-      hasApiKey: this.hasApiKey()
+      hasApiKey: this.hasApiKey(),
+      contextWindow: this.data.agent.contextWindow,
+      webSearchEnabled: this.data.agent.webSearchEnabled,
+      visionEnabled: this.data.agent.visionEnabled
     }
     return { theme: this.data.theme, agent, onboarding: { ...this.data.onboarding } }
   }
@@ -204,7 +234,10 @@ export class SettingsStore {
       baseUrl: this.data.agent.baseUrl,
       model: this.data.agent.model,
       temperature: this.data.agent.temperature,
-      apiKey: this.getApiKey()
+      apiKey: this.getApiKey(),
+      contextWindow: this.data.agent.contextWindow,
+      webSearchEnabled: this.data.agent.webSearchEnabled,
+      visionEnabled: this.data.agent.visionEnabled
     }
   }
 
@@ -271,6 +304,23 @@ export class SettingsStore {
           throw new Error('温度必须是 0 到 2 之间的数字。')
         }
         next.agent.temperature = clampTemperature(agent.temperature)
+      }
+      if (agent.contextWindow !== undefined) {
+        if (typeof agent.contextWindow !== 'number' || !Number.isFinite(agent.contextWindow)) {
+          throw new Error('上下文窗口必须是数字（单位：tokens）。')
+        }
+        if (agent.contextWindow < MIN_CONTEXT_WINDOW || agent.contextWindow > MAX_CONTEXT_WINDOW) {
+          throw new Error(`上下文窗口需在 ${MIN_CONTEXT_WINDOW.toLocaleString('en-US')} 到 ${MAX_CONTEXT_WINDOW.toLocaleString('en-US')} tokens 之间。`)
+        }
+        next.agent.contextWindow = clampContextWindow(agent.contextWindow)
+      }
+      if (agent.webSearchEnabled !== undefined) {
+        if (typeof agent.webSearchEnabled !== 'boolean') throw new Error('联网搜索开关必须是布尔值。')
+        next.agent.webSearchEnabled = agent.webSearchEnabled
+      }
+      if (agent.visionEnabled !== undefined) {
+        if (typeof agent.visionEnabled !== 'boolean') throw new Error('视觉理解开关必须是布尔值。')
+        next.agent.visionEnabled = agent.visionEnabled
       }
       if (agent.apiKey !== undefined) {
         if (agent.apiKey === null) {
@@ -465,6 +515,7 @@ function normalizeSession(session: unknown, fallbackId?: string): ChatSession | 
     title,
     createdAt,
     updatedAt,
+    pinned: session.pinned === true ? true : undefined,
     messages
   }
 }
@@ -501,6 +552,7 @@ export class SessionStore {
       if (session) sessions.push(session)
     }
     sessions.sort((a, b) => {
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
       const byTime = String(b.updatedAt).localeCompare(String(a.updatedAt))
       return byTime !== 0 ? byTime : b.id.localeCompare(a.id)
     })
@@ -527,8 +579,9 @@ export class SessionStore {
     this.assertRootExists(root)
     if (typeof id !== 'string' || !SAFE_SESSION_ID.test(id)) throw new Error('会话 ID 无效。')
     try {
-      fs.rmSync(path.join(this.dirFor(root), `${id}.json`), { force: true })
+      fs.unlinkSync(path.join(this.dirFor(root), `${id}.json`))
     } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return
       throw new Error(`删除会话失败：${err instanceof Error ? err.message : String(err)}`)
     }
   }

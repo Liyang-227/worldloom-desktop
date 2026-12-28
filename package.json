@@ -1,7 +1,7 @@
 {
   "name": "worldloom-desktop",
   "productName": "Worldloom",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Worldloom（织界）— 面向长线世界设定创作者的本地优先桌面智能体写作工作台",
   "keywords": [
     "electron",
@@ -43,10 +43,12 @@
     "diff": "^8.0.2",
     "dompurify": "^3.3.0",
     "lucide-react": "^0.468.0",
+    "mammoth": "^1.13.1",
     "marked": "^16.4.1",
     "motion": "^12.23.24",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "unpdf": "^3.1.0"
   },
   "devDependencies": {
     "@electron-toolkit/utils": "^4.0.0",

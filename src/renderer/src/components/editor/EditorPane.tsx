@@ -12,6 +12,7 @@ import {
 import { defaultKeymap, history, historyKeymap, isolateHistory } from '@codemirror/commands'
 import { closeSearchPanel, openSearchPanel, search, searchKeymap, searchPanelOpen } from '@codemirror/search'
 import { syntaxHighlighting } from '@codemirror/language'
+import { AlertTriangle, FileText, Image as ImageIcon, RotateCw } from 'lucide-react'
 import { ConflictBar } from './ConflictBar'
 import { EditorHeader } from './EditorHeader'
 import { EditorToolbar } from './EditorToolbar'
@@ -27,6 +28,7 @@ import {
 } from '../../lib/editor/codemirror'
 import { formatKeymap, getHeadingLevel, runFormatCommand, type FormatCommand } from '../../lib/editor/format'
 import { fileNameOf } from '../../lib/editor/path'
+import { isEditableFileName } from '@shared/paths'
 import type { EditorContextSnapshot } from '@shared/types'
 import type { EditorPaneProps, EditorTab, EditorViewMode } from './types'
 import './editor.css'
@@ -45,6 +47,59 @@ function isInDialog(target: EventTarget | null): boolean {
   return !!target.closest('dialog, [role="dialog"], [aria-modal="true"]')
 }
 
+const KIND_TITLES: Record<string, string> = {
+  code: '代码 / 配置文本',
+  document: 'DOCX 文档',
+  pdf: 'PDF 文档',
+  image: '图片'
+}
+
+/** v0.4：非 Markdown/TXT 格式只读展示（图片直显，文档/PDF/代码提取文本）。 */
+function ReadOnlyDocument({ tab }: { tab: EditorTab }) {
+  const kind = tab.fileKind ?? 'code'
+  const title = KIND_TITLES[kind] ?? '只读文档'
+  if (kind === 'image') {
+    return (
+      <div className="wl-readonly-doc is-image">
+        {tab.dataUrl ? (
+          <img
+            className="wl-readonly-image"
+            src={tab.dataUrl}
+            alt={`${fileNameOf(tab.path)} 预览`}
+            draggable={false}
+          />
+        ) : (
+          <div className="wl-readonly-empty">
+            <ImageIcon size={28} strokeWidth={1.4} />
+            <span>无法预览这张图片</span>
+          </div>
+        )}
+        <p className="wl-readonly-note">{tab.note ?? '图片仅作只读预览，可拖入对话框让协作者查看。'}</p>
+      </div>
+    )
+  }
+  const note =
+    tab.note ??
+    (kind === 'code'
+      ? '代码与配置文件以只读文本打开，不会回写。'
+      : '该文档以只读文本提取显示，不会修改原始文件。')
+  return (
+    <div className="wl-readonly-doc">
+      <div className="wl-readonly-banner">
+        <FileText size={15} strokeWidth={1.8} aria-hidden="true" />
+        <div className="wl-readonly-banner-copy">
+          <strong>{title}</strong>
+          <span>{note}</span>
+        </div>
+        {tab.truncated ? <span className="wl-readonly-tag">已截断</span> : null}
+      </div>
+      <pre className="wl-readonly-text" tabIndex={0} aria-label={`${title}只读内容`}>
+        {tab.content || '（未提取到可显示的文字）'}
+      </pre>
+    </div>
+  )
+}
+
 /**
  * 稿件编辑面板：
  * - 标签栏 + 文件头 + 格式工具栏 + CodeMirror 6 编辑器 + Markdown 预览 + 空/载入/冲突态；
@@ -60,6 +115,7 @@ export function EditorPane({
   onClose,
   onActivate,
   onResolveConflict,
+  onRetrySave,
   onContextChange
 }: EditorPaneProps) {
   const [mode, setMode] = useState<EditorViewMode>('edit')
@@ -74,6 +130,9 @@ export function EditorPane({
   )
   const activeReady = !!activeTab && !activeTab.loading
   const activeContent = activeTab?.content ?? ''
+  const editableKind = !activeTab?.fileKind || activeTab.fileKind === 'markdown' || activeTab.fileKind === 'text'
+  const readOnly = !!activeTab && (activeTab.readOnly === true || !editableKind)
+  const editableReady = activeReady && !readOnly
 
   // ---- 稳定的回调/最新值转发，避免 effect 捕获旧闭包 ----
   const tabsRef = useRef(tabs)
@@ -130,11 +189,18 @@ export function EditorPane({
   const saveIntentRef = useRef<string | null>(null)
 
   const effectiveMode: EditorViewMode = mode === 'split' && !wide ? recentSide : mode
-  const showEditor = activeReady && effectiveMode !== 'preview'
-  const showPreview = activeReady && effectiveMode !== 'edit'
+  const showEditor = editableReady && effectiveMode !== 'preview'
+  const showPreview = editableReady && effectiveMode !== 'edit'
+  const showReadOnly = activeReady && readOnly
   const showSkeleton = !!activeTab && !!activeTab.loading
   const activeFlash =
-    flash && activeTab && flash.path === activeTab.path && !activeTab.dirty && !activeTab.saving && !activeTab.loading
+    flash &&
+    activeTab &&
+    !readOnly &&
+    flash.path === activeTab.path &&
+    !activeTab.dirty &&
+    !activeTab.saving &&
+    !activeTab.loading
       ? flash
       : null
   editorVisibleRef.current = showEditor
@@ -198,12 +264,31 @@ export function EditorPane({
     }
     const path = activePathPropRef.current
     const list = tabsRef.current
-    const openPaths = list.map((tab) => tab.path)
+    const openPaths = list
+      .filter((tab) => !tab.readOnly && isEditableFileName(tab.path))
+      .map((tab) => tab.path)
     let snapshot: EditorContextSnapshot
     if (!path) {
       snapshot = { activePath: null, dirty: false, selectionText: '', cursorLine: 1, cursorColumn: 1, openPaths }
     } else {
       const tab = list.find((item) => item.path === path) ?? null
+      if (!tab || tab.readOnly || !isEditableFileName(tab.path)) {
+        // Images, DOCX, PDF and code are read-only: they are never reported as the live manuscript
+        // snapshot (their content reaches the agent through explicit context files / attachments).
+        const snapshotWithoutEditor: EditorContextSnapshot = {
+          activePath: null,
+          dirty: false,
+          selectionText: '',
+          cursorLine: 1,
+          cursorColumn: 1,
+          openPaths
+        }
+        const key = JSON.stringify(snapshotWithoutEditor)
+        if (lastContextKeyRef.current === key) return
+        lastContextKeyRef.current = key
+        callback(snapshotWithoutEditor)
+        return
+      }
       const dirty = !!tab?.dirty
       let state: EditorState | null = null
       if (tab && !tab.loading) {
@@ -330,7 +415,7 @@ export function EditorPane({
     const path = activePathRef.current
     if (!path) return
     const tab = tabsRef.current.find((item) => item.path === path)
-    if (!tab || tab.loading || tab.saving || !tab.dirty || tab.conflict) return
+    if (!tab || tab.readOnly || tab.loading || tab.saving || !tab.dirty || tab.conflict) return
     saveIntentRef.current = path
     onSaveRef.current(path)
   }
@@ -338,6 +423,10 @@ export function EditorPane({
   const openFind = (): void => {
     const view = viewRef.current
     if (!view) return
+    const current = activePathPropRef.current
+      ? tabsRef.current.find((item) => item.path === activePathPropRef.current)
+      : null
+    if (!current || current.readOnly || (current.fileKind && current.fileKind !== 'markdown' && current.fileKind !== 'text')) return
     const currentMode = modeRef.current === 'split' && !wideRef.current ? recentSideRef.current : modeRef.current
     if (currentMode === 'preview') {
       if (wideRef.current) {
@@ -360,6 +449,7 @@ export function EditorPane({
   const handleCommand = (command: FormatCommand): void => {
     const view = viewRef.current
     if (!view) return
+    if (!editorVisibleRef.current) return
     runFormatCommand(view, command)
   }
 
@@ -406,7 +496,7 @@ export function EditorPane({
     if (!view) return
     const path = activePath
     const tab = path ? (tabsRef.current.find((item) => item.path === path) ?? null) : null
-    if (!path || !tab || tab.loading) {
+    if (!path || !tab || tab.loading || tab.readOnly || !isEditableFileName(tab.path)) {
       activePathRef.current = null
       return
     }
@@ -436,7 +526,7 @@ export function EditorPane({
     const path = activePath
     if (!view || !path || !activeReady) return
     const tab = tabsRef.current.find((item) => item.path === path)
-    if (!tab) return
+    if (!tab || tab.readOnly) return
     syncViewWithTab(path, tab, view)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activePath, activeContent, activeReady])
@@ -619,11 +709,39 @@ export function EditorPane({
         />
       ) : null}
 
+      {activeTab && activeTab.saveError && !activeTab.loading ? (
+        <div className="wl-save-error" role="alert">
+          <AlertTriangle size={16} strokeWidth={1.9} aria-hidden="true" />
+          <div className="wl-save-error-copy">
+            <strong>保存失败，改动仍暂存在内存中</strong>
+            <span>
+              {activeTab.saveError} · 已暂停自动重试。请先释放磁盘空间或检查文件占用，再点击“重试保存”；继续编辑也会重新尝试。
+            </span>
+          </div>
+          {onRetrySave ? (
+            <button
+              type="button"
+              className="wl-save-error-retry"
+              onClick={() => onRetrySave(activeTab.path)}
+              title="立即重新尝试写入磁盘（不会丢失当前编辑）"
+            >
+              <RotateCw size={13} strokeWidth={2} aria-hidden="true" />
+              <span>重试保存</span>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
       {showEditor ? (
         <EditorToolbar headingLevel={headingLevel} onCommand={handleCommand} onFind={openFind} />
       ) : null}
 
-      <div className="wl-editor-body" ref={bodyRef} data-mode={effectiveMode} data-wide={wide ? 'true' : 'false'}>
+      <div
+        className="wl-editor-body"
+        ref={bodyRef}
+        data-mode={showReadOnly ? 'readonly' : effectiveMode}
+        data-wide={wide ? 'true' : 'false'}
+      >
         <div
           className="wl-editor-stage"
           data-hidden={!showEditor ? 'true' : undefined}
@@ -637,6 +755,8 @@ export function EditorPane({
             <MarkdownPreview source={activeContent} />
           </div>
         ) : null}
+
+        {showReadOnly && activeTab ? <ReadOnlyDocument tab={activeTab} /> : null}
 
         {showSkeleton ? <LoadingSkeleton /> : null}
         {!activeTab ? <EmptyState /> : null}

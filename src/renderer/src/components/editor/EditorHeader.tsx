@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { Columns2, Eye, PenLine } from 'lucide-react'
+import { BookOpen, Columns2, Eye, PenLine } from 'lucide-react'
 import { countCharacters, countWords } from '@shared/text'
 import { formatCount, modKeyLabel } from '../../lib/format'
 import { directoryOf, fileNameOf } from '../../lib/editor/path'
@@ -30,6 +30,15 @@ const MODE_OPTIONS: readonly ModeOption[] = [
   { id: 'preview', label: '预览', title: '只看排版预览', icon: Eye }
 ]
 
+const KIND_LABELS: Record<string, string> = {
+  markdown: 'Markdown 稿件',
+  text: 'TXT 纯文本',
+  code: '代码 / 配置文本',
+  document: 'DOCX 文档',
+  pdf: 'PDF 文档',
+  image: '图片预览'
+}
+
 /**
  * 文件头：MANUSCRIPT 眉标、文件名/目录、保存状态与字数统计；
  * 右侧是视图模式切换与保存主按钮（每组唯一的黄/墨主按钮）。
@@ -47,13 +56,15 @@ export function EditorHeader({
   const dir = directoryOf(tab.path)
   const loading = !!tab.loading
   const saving = !!tab.saving && !loading
+  const editableKind = !tab.fileKind || tab.fileKind === 'markdown' || tab.fileKind === 'text'
+  const readOnly = tab.readOnly === true || !editableKind
 
   const { words, chars } = useMemo(() => {
     if (loading) return { words: 0, chars: 0 }
     return { words: countWords(tab.content), chars: countCharacters(tab.content) }
   }, [loading, tab.content])
 
-  let statusState: 'loading' | 'saving' | 'dirty' | 'saved'
+  let statusState: 'loading' | 'saving' | 'dirty' | 'saved' | 'error'
   let statusLabel: string
   if (loading) {
     statusState = 'loading'
@@ -61,6 +72,12 @@ export function EditorHeader({
   } else if (saving) {
     statusState = 'saving'
     statusLabel = '保存中'
+  } else if (tab.saveError && tab.dirty) {
+    statusState = 'error'
+    statusLabel = '保存失败 · 内容尚未写入磁盘'
+  } else if (readOnly) {
+    statusState = 'saved'
+    statusLabel = `只读 · ${KIND_LABELS[tab.fileKind ?? ''] ?? '外部格式'}`
   } else if (tab.dirty) {
     statusState = 'dirty'
     statusLabel = '未保存'
@@ -108,41 +125,50 @@ export function EditorHeader({
       </div>
 
       <div className="wl-header-actions">
-        <div className="wl-mode-switch" role="group" aria-label="视图模式">
-          {visibleModes.map((option) => {
-            const Icon = option.icon
-            const active = effectiveMode === option.id
-            return (
-              <button
-                key={option.id}
-                type="button"
-                className={`wl-mode-btn${active ? ' is-active' : ''}`}
-                aria-pressed={active}
-                title={option.title}
-                onClick={() => onModeChange(option.id)}
-              >
-                <Icon size={14} strokeWidth={2} aria-hidden="true" />
-                <span>{option.label}</span>
-              </button>
-            )
-          })}
-        </div>
-
-        <button
-          type="button"
-          className={`btn btn-primary wl-save-btn${saving ? ' is-saving' : ''}${flash ? ' is-flash' : ''}`}
-          disabled={saveDisabled}
-          aria-busy={saving || undefined}
-          aria-label={saving ? '正在保存稿件' : flash ? '已保存' : '保存稿件'}
-          title={saveTitle}
-          onClick={onSave}
-        >
-          <span className="wl-save-overlays" aria-hidden="true">
-            {saving ? <span className="wl-save-hatch" /> : null}
-            {flash ? <span key={flash.nonce} className="wl-save-sweep" /> : null}
+        {readOnly ? (
+          <span className="wl-readonly-badge" title={tab.note || '该格式只读预览，不会写回原文件'}>
+            <BookOpen size={13} strokeWidth={1.8} aria-hidden="true" />
+            <span>只读预览 · {KIND_LABELS[tab.fileKind ?? ''] ?? '外部格式'}</span>
           </span>
-          <span className="wl-save-label">{saveLabel}</span>
-        </button>
+        ) : (
+          <>
+            <div className="wl-mode-switch" role="group" aria-label="视图模式">
+              {visibleModes.map((option) => {
+                const Icon = option.icon
+                const active = effectiveMode === option.id
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    className={`wl-mode-btn${active ? ' is-active' : ''}`}
+                    aria-pressed={active}
+                    title={option.title}
+                    onClick={() => onModeChange(option.id)}
+                  >
+                    <Icon size={14} strokeWidth={2} aria-hidden="true" />
+                    <span>{option.label}</span>
+                  </button>
+                )
+              })}
+            </div>
+
+            <button
+              type="button"
+              className={`btn btn-primary wl-save-btn${saving ? ' is-saving' : ''}${flash ? ' is-flash' : ''}`}
+              disabled={saveDisabled}
+              aria-busy={saving || undefined}
+              aria-label={saving ? '正在保存稿件' : flash ? '已保存' : '保存稿件'}
+              title={saveTitle}
+              onClick={onSave}
+            >
+              <span className="wl-save-overlays" aria-hidden="true">
+                {saving ? <span className="wl-save-hatch" /> : null}
+                {flash ? <span key={flash.nonce} className="wl-save-sweep" /> : null}
+              </span>
+              <span className="wl-save-label">{saveLabel}</span>
+            </button>
+          </>
+        )}
       </div>
     </header>
   )

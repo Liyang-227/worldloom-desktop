@@ -5,11 +5,18 @@
 
 export type ThemePreference = 'light' | 'dark' | 'system'
 
+/** How a file can be consumed by the app. Only markdown/text/code are editable. */
+export type FileKind = 'markdown' | 'text' | 'code' | 'document' | 'image' | 'pdf'
+
 export interface AgentSettings {
   baseUrl: string
   model: string
   temperature: number
   hasApiKey: boolean
+  /** User-declared context window (tokens) used by the budget meter and history compaction. */
+  contextWindow: number
+  webSearchEnabled: boolean
+  visionEnabled: boolean
 }
 
 export interface OnboardingProgress {
@@ -35,6 +42,9 @@ export interface SettingsPatch {
     /** undefined keeps the stored key; null clears it; a string replaces it. */
     apiKey?: string | null
     temperature?: number
+    contextWindow?: number
+    webSearchEnabled?: boolean
+    visionEnabled?: boolean
   }
   onboarding?: Partial<OnboardingProgress>
 }
@@ -73,7 +83,7 @@ export interface TreeNode {
   /** Workspace-relative POSIX path. */
   path: string
   type: 'file' | 'folder'
-  fileKind?: 'markdown' | 'text'
+  fileKind?: FileKind
   size?: number
   mtime?: number
   children?: TreeNode[]
@@ -84,6 +94,17 @@ export interface FileContent {
   content: string
   mtime: number
   size: number
+  /** v0.4: present on reads. Non text formats are read-only extracted views. */
+  fileKind?: FileKind
+  readOnly?: boolean
+  /** Image MIME type when `fileKind === 'image'`. */
+  mediaType?: string
+  /** Data URL for images (only on direct read; never persisted with sessions). */
+  dataUrl?: string
+  /** True when long extracted content was clipped. */
+  truncated?: boolean
+  /** Extra human-readable note, e.g. "由 DOCX 提取". */
+  note?: string
 }
 
 export interface WriteResult {
@@ -93,6 +114,38 @@ export interface WriteResult {
   /** Present when a write conflicted with an external change. */
   current?: FileContent
   error?: string
+  /** Stable errno code (e.g. ENOSPC, EACCES) for renderer-side guidance. */
+  errorCode?: string
+}
+
+/** A file outside the workspace that the author explicitly granted for agent reading. */
+export interface ExternalGrant {
+  id: string
+  path: string
+  name: string
+  size: number
+  mtime: number
+  grantedAt: string
+  fileKind: FileKind
+}
+
+/** Reference carried in a chat message to a granted external file. */
+export interface ExternalFileAttachment {
+  id: string
+  name: string
+  path: string
+  grantId: string
+  size?: number
+  mtime?: number
+  fileKind?: FileKind
+}
+
+export interface DroppedFilesResult {
+  /** Paths that resolved inside the current workspace (converted to relative paths). */
+  workspacePaths: string[]
+  /** External files that were granted and can be attached. */
+  attachments: ExternalFileAttachment[]
+  rejected: { path: string; reason: string }[]
 }
 
 export interface SearchHit {
@@ -168,6 +221,10 @@ export interface ToolActivity {
   label: string
   status: 'running' | 'done' | 'error'
   detail?: string
+  /** v0.4: abbreviated call arguments / result summary for the tool timeline. */
+  args?: string
+  result?: string
+  durationMs?: number
 }
 
 export interface ChatMessage {
@@ -177,12 +234,24 @@ export interface ChatMessage {
   createdAt: string
   thinking?: string
   contextFiles?: string[]
+  /** v0.4: explicitly granted files from outside the workspace. */
+  attachments?: ExternalFileAttachment[]
   toolActivity?: ToolActivity[]
   proposals?: FileProposal[]
   error?: string
   aborted?: boolean
   durationMs?: number
-  usage?: { promptTokens?: number; completionTokens?: number }
+  usage?: {
+    promptTokens?: number
+    completionTokens?: number
+    cachedTokens?: number
+    rounds?: number
+    toolCalls?: number
+    /** Prompt + completion tokens of the most recent model round (estimated live context). */
+    contextTokens?: number
+  }
+  /** Present when earlier turns were compacted for the model context. */
+  contextNotice?: ContextTrimNotice
 }
 
 export interface ChatSession {
@@ -191,11 +260,35 @@ export interface ChatSession {
   createdAt: string
   updatedAt: string
   messages: ChatMessage[]
+  /** v0.4: pinned sessions sort first. */
+  pinned?: boolean
 }
 
 export interface HistoryTurn {
   role: 'user' | 'assistant'
   content: string
+}
+
+export interface ContextTrimNotice {
+  /** Number of older history turns that were replaced by a compact digest for the model. */
+  trimmedTurns: number
+  /** Character length of the digest that replaced them. */
+  summaryChars: number
+  /** Estimated token budget that triggered compaction. */
+  budgetTokens: number
+  /** Estimated token count of the history before compaction. */
+  originalTokens: number
+  /**
+   * Where compaction happened. Missing/`history` = older history replaced by a
+   * deterministic digest; `tool-loop` = extra model rounds hit the budget and
+   * old tool results / images / turns were removed from the live request.
+   */
+  reason?: 'history' | 'tool-loop'
+  /** Estimated tokens of the compacted message list (tool-loop compaction). */
+  finalTokens?: number
+  droppedToolRounds?: number
+  droppedImages?: number
+  droppedTurns?: number
 }
 
 export interface AgentChatInput {
@@ -204,7 +297,18 @@ export interface AgentChatInput {
   prompt: string
   history: HistoryTurn[]
   contextFiles?: string[]
+  attachments?: ExternalFileAttachment[]
   editorContext?: EditorContextSnapshot
+}
+
+export interface AgentUsage {
+  promptTokens?: number
+  completionTokens?: number
+  cachedTokens?: number
+  rounds?: number
+  toolCalls?: number
+  /** Prompt + completion tokens of the most recent model round. */
+  contextTokens?: number
 }
 
 export type AgentEvent =
@@ -213,11 +317,8 @@ export type AgentEvent =
   | { type: 'thinking'; requestId: string; text: string }
   | { type: 'tool'; requestId: string; activity: ToolActivity }
   | { type: 'proposal'; requestId: string; proposal: FileProposal }
-  | {
-      type: 'usage'
-      requestId: string
-      usage: { promptTokens?: number; completionTokens?: number }
-    }
+  | { type: 'usage'; requestId: string; usage: AgentUsage }
+  | { type: 'context'; requestId: string; notice: ContextTrimNotice }
   | { type: 'done'; requestId: string; content: string; aborted?: boolean }
   | { type: 'error'; requestId: string; message: string }
 
@@ -276,6 +377,18 @@ export interface WorldloomApi {
     move(root: string, path: string, targetDir: string): Promise<{ path: string; tree: TreeNode[] }>
     remove(root: string, path: string): Promise<{ tree: TreeNode[] }>
     search(root: string, query: string): Promise<SearchHit[]>
+    /** Open a system picker for files outside the workspace and grant read access. */
+    pickExternal(root: string): Promise<DroppedFilesResult>
+    /**
+     * Grant temporary read access for OS files dropped onto the chat. The
+     * preload resolves File objects with webUtils; raw paths are never accepted
+     * from renderer code.
+     */
+    grantDropped(root: string, files: File[]): Promise<DroppedFilesResult>
+  }
+  grants: {
+    list(): Promise<ExternalGrant[]>
+    revoke(id: string): Promise<ExternalGrant[]>
   }
   sessions: {
     list(root: string): Promise<ChatSession[]>
@@ -322,6 +435,10 @@ export const IPC = {
   filesMove: 'files:move',
   filesRemove: 'files:remove',
   filesSearch: 'files:search',
+  filesPickExternal: 'files:pick-external',
+  filesGrantDropped: 'files:grant-dropped',
+  grantsList: 'grants:list',
+  grantsRevoke: 'grants:revoke',
   sessionsList: 'sessions:list',
   sessionsSave: 'sessions:save',
   sessionsRemove: 'sessions:remove',

@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { IPC } from '@shared/types'
 import type { AgentEvent, WorldloomApi } from '@shared/types'
 
@@ -72,7 +72,40 @@ const api: WorldloomApi = {
     rename: (root, filePath, newName) => ipcRenderer.invoke(IPC.filesRename, root, filePath, newName),
     move: (root, filePath, targetDir) => ipcRenderer.invoke(IPC.filesMove, root, filePath, targetDir),
     remove: (root, filePath) => ipcRenderer.invoke(IPC.filesRemove, root, filePath),
-    search: (root, query) => ipcRenderer.invoke(IPC.filesSearch, root, query)
+    search: (root, query) => ipcRenderer.invoke(IPC.filesSearch, root, query),
+    pickExternal: (root) => ipcRenderer.invoke(IPC.filesPickExternal, root),
+    grantDropped: (root, files) => {
+      // Electron 32+ removed File.path. Resolve OS paths here, inside the
+      // trusted preload boundary, so a compromised renderer can only submit
+      // genuine dropped File objects — never arbitrary path strings.
+      const paths: string[] = []
+      for (const file of Array.isArray(files) ? files : []) {
+        try {
+          if (!file || typeof file !== 'object') continue
+          const resolved = webUtils.getPathForFile(file as File)
+          if (resolved && !paths.includes(resolved)) paths.push(resolved)
+        } catch {
+          // A non-File value (or an OS file without a path) is simply ignored.
+        }
+      }
+      if (paths.length === 0) {
+        return Promise.resolve({
+          workspacePaths: [],
+          attachments: [],
+          rejected: [
+            {
+              path: '',
+              reason: '没有读取到拖入文件的本地路径，请改用“添加文件”按钮选择文件。'
+            }
+          ]
+        })
+      }
+      return ipcRenderer.invoke(IPC.filesGrantDropped, root, paths)
+    }
+  },
+  grants: {
+    list: () => ipcRenderer.invoke(IPC.grantsList),
+    revoke: (id) => ipcRenderer.invoke(IPC.grantsRevoke, id)
   },
   sessions: {
     list: (root) => ipcRenderer.invoke(IPC.sessionsList, root),
@@ -106,6 +139,19 @@ const api: WorldloomApi = {
 
 if (process.contextIsolated) {
   contextBridge.exposeInMainWorld('worldloom', api)
+  // E2E-only helper: synthetic DataTransfer files have no OS path in Electron,
+  // so tests/scripts grant already-resolved fixture paths through this hook.
+  // Never exposed unless the launcher explicitly sets WORLDLOOM_E2E=1.
+  if (process.env.WORLDLOOM_E2E === '1') {
+    contextBridge.exposeInMainWorld('__worldloomTest', {
+      grantDroppedPaths: (root: string, paths: string[]) =>
+        ipcRenderer.invoke(
+          IPC.filesGrantDropped,
+          root,
+          paths.filter((item): item is string => typeof item === 'string')
+        )
+    })
+  }
 } else {
   // contextIsolation is forced on in main; this is only a defensive fallback for tests/tools.
   ;(globalThis as unknown as { worldloom?: WorldloomApi }).worldloom = api

@@ -644,7 +644,7 @@ export function Sidebar({
         </p>
         <div className="side-stats">
           <span>
-            <b className="num">{fileCount}</b> 篇稿件
+            <b className="num">{fileCount}</b> 个文件
           </span>
           <i aria-hidden="true" />
           <span>
@@ -759,7 +759,7 @@ export function Sidebar({
         <section className="side-files" aria-label="稿件">
           <div className="side-section-head">
             <span className="ef-eyebrow">MANUSCRIPTS</span>
-            <span className="side-section-count num">{fileCount} 篇</span>
+            <span className="side-section-count num">{fileCount} 个</span>
           </div>
           <div className="side-tools">
             <button
@@ -848,9 +848,9 @@ export function Sidebar({
               <div className="side-blank">
                 <span className="ef-eyebrow">EMPTY</span>
                 <p>
-                  这里还没有稿件。
+                  这里还没有文件。
                   <br />
-                  新建一份 Markdown，或把已有的文稿放进这个文件夹。
+                  新建一份 Markdown / TXT，或把 DOCX、PDF、图片与代码文件放进这个文件夹。
                 </p>
                 <button type="button" className="btn btn-small" onClick={() => setEntryDialog({ type: 'file', parentPath: '' })}>
                   写第一份稿件

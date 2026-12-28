@@ -7,6 +7,21 @@ import os from 'node:os'
 
 export const PROJECT_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 
+/** Recursive delete that avoids Node 24's Windows `rmSync` abort on non-ASCII paths. */
+function removeTreeSync(target: string): void {
+  try {
+    const stat = fs.lstatSync(target)
+    if (stat.isDirectory()) {
+      for (const entry of fs.readdirSync(target)) removeTreeSync(path.join(target, entry))
+      fs.rmdirSync(target)
+    } else {
+      fs.unlinkSync(target)
+    }
+  } catch {
+    /* best-effort cleanup */
+  }
+}
+
 export interface LaunchedApp {
   app: ElectronApplication
   page: Page
@@ -19,7 +34,9 @@ export interface LaunchedApp {
 /** Launch the built desktop app against a throwaway userData directory. */
 export async function launchWorldloom(extraEnv: Record<string, string> = {}): Promise<LaunchedApp> {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'worldloom-e2e-'))
-  const env = { ...process.env, WORLDLOOM_USER_DATA: userData, ...extraEnv }
+  // WORLDLOOM_E2E enables a preload-only test hook that grants fixture paths
+  // (synthetic DataTransfer files have no OS path in Electron).
+  const env = { ...process.env, WORLDLOOM_USER_DATA: userData, WORLDLOOM_E2E: '1', ...extraEnv }
   delete env.ELECTRON_RENDERER_URL
   // CI runners start with a 1024×768 desktop, below the app's 1120×720
   // minimum window. A 0.8 device scale gives the window ~1280×900 logical
@@ -84,7 +101,7 @@ export async function launchWorldloom(extraEnv: Record<string, string> = {}): Pr
     }
     await new Promise((resolve) => setTimeout(resolve, 150))
     try {
-      fs.rmSync(userData, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 })
+      removeTreeSync(userData)
     } catch {
       /* best-effort cleanup; temp dirs live outside the workspace */
     }

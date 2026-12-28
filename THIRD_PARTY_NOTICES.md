@@ -1,12 +1,12 @@
 # 第三方组件与素材声明 / Third-Party Notices
 
-Worldloom 织界 0.3.0 在运行时使用下列开源组件、字体与 Electron 运行时。
+Worldloom 织界 0.4.0 在运行时使用下列开源组件、字体与 Electron 运行时。
 除本文件列出的第三方组件外，本仓库的应用源码、界面设计与原创视觉资产以根目录
 [LICENSE](LICENSE)（MIT）发布。各第三方组件仍适用其自身许可。
 
 ## 随安装包分发的组件
 
-### npm 生产依赖（36 个，含传递依赖）
+### npm 生产依赖（60 个，含传递依赖）
 
 完整许可全文见 [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt)，Windows 安装后在
 `resources/licenses/THIRD_PARTY_LICENSES.txt` 可查看；下表为直接依赖与分组摘要。
@@ -26,7 +26,15 @@ Worldloom 织界 0.3.0 在运行时使用下列开源组件、字体与 Electron
 | `motion`（含 `framer-motion`、`motion-dom`、`motion-utils`） | 12.43.0 / 12.39.0 | MIT |
 | `lucide-react` | 0.468.0 | ISC |
 | `diff` | 8.0.4 | BSD-3-Clause |
-| `@codemirror/*`、`@lezer/*` 的传递依赖及 `crelt`、`style-mod`、`w3c-keyname`、`@marijn/find-cluster-break`、`@types/trusted-types` | 见许可全文 | MIT |
+| `mammoth`（DOCX 文本提取） | 1.13.1 | BSD-2-Clause |
+| `jszip`（mammoth 依赖） | 3.10.2 | MIT OR GPL-3.0-or-later（本项目按 MIT 使用） |
+| `unpdf`（PDF 文本提取，内置 pdf.js 构建） | 3.1.0 | MIT；随包附带的 PDF.js / Brotli / JBIG2 / OpenJPEG / QCMS 许可见许可全文 |
+| `@xmldom/xmldom`（mammoth 依赖） | 0.8.15 | MIT |
+| `argparse`（mammoth 依赖） | 3.0.5 | PSF-2.0 |
+| `pako` / `underscore` / `readable-stream` / `lie` / `immediate` 等 mammoth / jszip 传递依赖 | 见许可全文 | MIT（`pako` 为 MIT AND Zlib） |
+| `duck` / `lop` / `option` / `dingbat-to-unicode` | 见许可全文 | BSD / BSD-2-Clause |
+| `isarray` | 1.0.0 | MIT（npm 分发包未附独立许可文件，按 package.json 声明） |
+| 其余 MIT / ISC 传递依赖（`@codemirror/*` 的 `@lezer/*` 依赖及 `crelt`、`style-mod`、`w3c-keyname`、`@marijn/find-cluster-break`、`@types/trusted-types`、`inherits`、`safe-buffer`、`base64-js`、`core-util-is`、`string_decoder`、`util-deprecate`、`process-nextick-args`、`setImmediate`、`xmlbuilder` 等） | 见许可全文 | MIT / ISC |
 | `tslib` | 2.9.1 | 0BSD |
 
 ### 运行时与字体

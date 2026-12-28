@@ -54,6 +54,10 @@ test('agent tool loop: read_file → propose_file create → pending proposal �
   await expect(page.locator('.agent-conn')).toContainText('连接已配置')
 
   const prompt = '请先读一下项目设定，再为雾海群岛新增一位掌灯人「织灯」，整理成人物档案提案。'
+  // v0.4: the active manuscript is never auto-attached; one click attaches it explicitly.
+  await expect(page.locator('.agent-context-btn').first()).toContainText('附上稿件 0')
+  await page.getByRole('button', { name: '附上当前稿' }).click()
+  await expect(page.locator('.agent-context-btn').first()).toContainText('附上稿件 1')
   const input = page.getByLabel('给协作者的消息')
   await input.fill(prompt)
   await page.getByRole('button', { name: '发送消息' }).click()
@@ -85,7 +89,8 @@ test('agent tool loop: read_file → propose_file create → pending proposal �
       'find_files',
       'get_editor_context',
       'propose_file',
-      'propose_edit'
+      'propose_edit',
+      'web_search'
     ])
   }
   const second = mock.chatRequests[1].body as { messages: { role: string; tool_call_id?: string }[] }

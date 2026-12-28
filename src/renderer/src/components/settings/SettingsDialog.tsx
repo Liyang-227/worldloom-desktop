@@ -13,6 +13,9 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  Gauge,
+  Globe2,
+  Image as ImageIcon,
   RefreshCw,
   TriangleAlert,
   X
@@ -58,10 +61,15 @@ const FOCUSABLE_SELECTOR = 'a[href], area[href], button, input, select, textarea
 const BASE_URL_REQUIRED = '请填写接口地址，例如 https://api.deepseek.com。'
 const BASE_URL_INVALID = '接口地址需要是以 http:// 或 https:// 开头的完整网址。'
 const MODEL_REQUIRED = '请填写模型名称，例如 deepseek-flash。'
+const CONTEXT_MIN = 8_192
+const CONTEXT_MAX = 2_000_000
+const CONTEXT_DEFAULT = 65_536
+const CONTEXT_INVALID = '上下文窗口需要是 8,192 到 2,000,000 之间的整数（单位为 tokens）。'
 
 interface FieldErrors {
   baseUrl?: string
   model?: string
+  contextWindow?: string
 }
 
 interface Notice {
@@ -151,6 +159,13 @@ export function SettingsDialog({
   const [temperature, setTemperature] = useState(() =>
     clampTemperature(settings.agent.temperature)
   )
+  const [contextWindowInput, setContextWindowInput] = useState(() =>
+    String(settings.agent.contextWindow ?? CONTEXT_DEFAULT)
+  )
+  const [webSearchEnabled, setWebSearchEnabled] = useState(
+    settings.agent.webSearchEnabled ?? true
+  )
+  const [visionEnabled, setVisionEnabled] = useState(settings.agent.visionEnabled ?? true)
   const [apiKey, setApiKey] = useState('')
   const [keyTouched, setKeyTouched] = useState(false)
   const [pendingClear, setPendingClear] = useState(false)
@@ -170,6 +185,7 @@ export function SettingsDialog({
   const panelRef = useRef<HTMLDivElement>(null)
   const baseUrlRef = useRef<HTMLInputElement>(null)
   const modelRef = useRef<HTMLInputElement>(null)
+  const contextRef = useRef<HTMLInputElement>(null)
   const themeRefs = useRef<Record<ThemePreference, HTMLButtonElement | null>>({
     light: null,
     dark: null,
@@ -205,6 +221,9 @@ export function SettingsDialog({
     setBaseUrl(settings.agent.baseUrl)
     setModel(settings.agent.model)
     setTemperature(clampTemperature(settings.agent.temperature))
+    setContextWindowInput(String(settings.agent.contextWindow ?? CONTEXT_DEFAULT))
+    setWebSearchEnabled(settings.agent.webSearchEnabled ?? true)
+    setVisionEnabled(settings.agent.visionEnabled ?? true)
     setApiKey('')
     setKeyTouched(false)
     setPendingClear(false)
@@ -345,6 +364,10 @@ export function SettingsDialog({
   const keyId = `${uid}-apikey`
   const keyHintId = `${uid}-key-hint`
   const tempId = `${uid}-temperature`
+  const contextId = `${uid}-context-window`
+  const contextErrorId = `${uid}-context-error`
+  const contextHintId = `${uid}-context-hint`
+  const capabilityTitleId = `${uid}-capabilities-title`
   const titleId = `${uid}-title`
   const modelTitleId = `${uid}-model-title`
   const themeTitleId = `${uid}-theme-title`
@@ -637,10 +660,23 @@ export function SettingsDialog({
   const handleSave = async (): Promise<void> => {
     if (saving) return
     const nextErrors = validateForm(baseUrl, model)
-    if (nextErrors.baseUrl || nextErrors.model) {
+    const contextValue = contextWindowInput.trim()
+    const parsedContext = /^\d+$/.test(contextValue) ? Number(contextValue) : Number.NaN
+    const contextValid =
+      Number.isFinite(parsedContext) &&
+      Number.isInteger(parsedContext) &&
+      parsedContext >= CONTEXT_MIN &&
+      parsedContext <= CONTEXT_MAX
+    if (!contextValid) nextErrors.contextWindow = CONTEXT_INVALID
+    if (nextErrors.baseUrl || nextErrors.model || nextErrors.contextWindow) {
       setErrors(nextErrors)
       setNotice({ kind: 'error', text: '请先修正标出的字段，再保存设置。' })
-      ;(nextErrors.baseUrl ? baseUrlRef : modelRef).current?.focus()
+      const target = nextErrors.baseUrl
+        ? baseUrlRef
+        : nextErrors.model
+          ? modelRef
+          : contextRef
+      target.current?.focus()
       return
     }
 
@@ -656,7 +692,10 @@ export function SettingsDialog({
     const agentPatch: NonNullable<SettingsPatch['agent']> = {
       baseUrl: baseUrl.trim(),
       model: model.trim(),
-      temperature: clampTemperature(temperature)
+      temperature: clampTemperature(temperature),
+      contextWindow: parsedContext,
+      webSearchEnabled,
+      visionEnabled
     }
     if (pendingClear) agentPatch.apiKey = null
     else if (keyTouched) agentPatch.apiKey = trimmedKey || null
@@ -1064,10 +1103,120 @@ export function SettingsDialog({
               </div>
             </section>
 
-            <section className="stg-section stg-section-look" aria-labelledby={themeTitleId}>
+            <section className="stg-section" aria-labelledby={capabilityTitleId}>
               <div className="stg-section-head">
                 <span className="stg-section-no num" aria-hidden="true">
                   02
+                </span>
+                <div className="stg-section-titles">
+                  <p className="ef-eyebrow stg-eyebrow">AGENT CAPABILITIES</p>
+                  <h3 className="stg-section-title" id={capabilityTitleId}>
+                    代理能力
+                  </h3>
+                </div>
+              </div>
+
+              <p className="stg-desc">
+                控制每次对话的上下文预算与协作者可调用的外部能力。图片与检索内容都会先经过筛选，并把篇幅与消耗计入上下文仪表。
+              </p>
+
+              <div className="stg-caps">
+                <div className="stg-field stg-field-context">
+                  <div className="stg-label-row">
+                    <label className="stg-label" htmlFor={contextId}>
+                      上下文窗口 <span className="stg-label-en">CONTEXT WINDOW</span>
+                    </label>
+                    <Gauge size={13} strokeWidth={1.8} aria-hidden="true" />
+                  </div>
+                  <div className="stg-context-row">
+                    <input
+                      ref={contextRef}
+                      id={contextId}
+                      className={`field stg-input${errors.contextWindow ? ' is-invalid' : ''}`}
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={contextWindowInput}
+                      disabled={saving}
+                      aria-invalid={errors.contextWindow ? true : undefined}
+                      aria-describedby={
+                        errors.contextWindow ? contextErrorId : contextHintId
+                      }
+                      onChange={(event) => {
+                        setContextWindowInput(event.target.value.replace(/[^\d]/g, '').slice(0, 7))
+                        setErrors((prev) =>
+                          prev.contextWindow ? { ...prev, contextWindow: undefined } : prev
+                        )
+                      }}
+                    />
+                    <span className="stg-context-unit">TOKENS</span>
+                  </div>
+                  {errors.contextWindow ? (
+                    <p id={contextErrorId} className="stg-error" role="alert">
+                      {errors.contextWindow}
+                    </p>
+                  ) : (
+                    <p id={contextHintId} className="stg-hint">
+                      模型可接收的上下文长度，范围 8,192 – 2,000,000，默认 65,536。超出预算时自动压缩较早轮次并保留阶段摘要。
+                    </p>
+                  )}
+                </div>
+
+                <div className="stg-cap-grid">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={webSearchEnabled}
+                    className={`stg-cap${webSearchEnabled ? ' is-on' : ''}`}
+                    disabled={saving}
+                    onClick={() => setWebSearchEnabled((value) => !value)}
+                  >
+                    <span className="stg-cap-head">
+                      <Globe2 size={16} strokeWidth={1.8} aria-hidden="true" />
+                      <span className="stg-cap-copy">
+                        <strong>联网搜索</strong>
+                        <em>WEB SEARCH</em>
+                      </span>
+                      <span className="stg-switch" aria-hidden="true">
+                        <i />
+                      </span>
+                    </span>
+                    <span className="stg-cap-desc">
+        需要最新资料时通过 Bing / DuckDuckGo 检索网页，并把标题、链接与摘要作为来源列出。无需额外 API Key。
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={visionEnabled}
+                    className={`stg-cap${visionEnabled ? ' is-on' : ''}`}
+                    disabled={saving}
+                    onClick={() => setVisionEnabled((value) => !value)}
+                  >
+                    <span className="stg-cap-head">
+                      <ImageIcon size={16} strokeWidth={1.8} aria-hidden="true" />
+                      <span className="stg-cap-copy">
+                        <strong>图片视觉</strong>
+                        <em>VISION</em>
+                      </span>
+                      <span className="stg-switch" aria-hidden="true">
+                        <i />
+                      </span>
+                    </span>
+                    <span className="stg-cap-desc">
+                      图片可作为附件或直接拖入对话，由支持 image_url 的模型理解；模型不支持时会给出明确提示而不是静默失败。
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            <section className="stg-section stg-section-look" aria-labelledby={themeTitleId}>
+              <div className="stg-section-head">
+                <span className="stg-section-no num" aria-hidden="true">
+                  03
                 </span>
                 <div className="stg-section-titles">
                   <p className="ef-eyebrow stg-eyebrow">APPEARANCE</p>

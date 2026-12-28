@@ -23,7 +23,9 @@ import type {
   BootstrapPayload,
   ChatSession,
   CreateEntryInput,
+  DroppedFilesResult,
   EditorContextSnapshot,
+  ExternalGrant,
   FileContent,
   ModelListResult,
   OpenProjectResult,
@@ -36,9 +38,11 @@ import type {
   WriteResult
 } from '@shared/types'
 import { AgentService, type AgentModelsPatch, type AgentTestPatch } from './agent'
+import { ExternalGrantStore } from './grants'
 import { ensureSampleWorkspace } from './sample'
 import { RecentStore, SecretCipher, SessionStore, SettingsStore } from './storage'
 import { WorkspaceService } from './workspace'
+import { READABLE_EXTENSIONS } from '@shared/paths'
 
 /* -------------------------------------------------------------------------- */
 /*  Constants                                                                 */
@@ -142,6 +146,7 @@ function initServices(): void {
   sessionStore = new SessionStore({ dataDir })
   workspaceService = new WorkspaceService({
     recent: recentStore,
+    grants: new ExternalGrantStore(path.join(dataDir, 'external-grants.json')),
     trashItem: async (absolutePath: string) => {
       await shell.trashItem(absolutePath)
     }
@@ -615,6 +620,46 @@ function registerIpcHandlers(): void {
     return workspace.search(assertNonEmptyString(root, '工作区路径'), assertString(query, '搜索关键词'))
   })
 
+  handleIpc(IPC.filesPickExternal, async (_event, root: unknown): Promise<DroppedFilesResult> => {
+    const { workspace } = requireServices()
+    const rootPath = assertNonEmptyString(root, '工作区路径')
+    const options: Electron.OpenDialogOptions = {
+      title: '选择要授权给智能体读取的外部文件',
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        {
+          name: '支持的文件',
+          extensions: READABLE_EXTENSIONS.map((ext) => ext.replace(/^\./, ''))
+        },
+        { name: '所有文件', extensions: ['*'] }
+      ]
+    }
+    const result = mainWindow && !mainWindow.isDestroyed()
+      ? await dialog.showOpenDialog(mainWindow, options)
+      : await dialog.showOpenDialog(options)
+    if (result.canceled || result.filePaths.length === 0) {
+      return { workspacePaths: [], attachments: [], rejected: [] }
+    }
+    return workspace.grantDroppedFiles(rootPath, result.filePaths)
+  })
+
+  handleIpc(IPC.filesGrantDropped, async (_event, root: unknown, paths: unknown): Promise<DroppedFilesResult> => {
+    const { workspace } = requireServices()
+    if (!Array.isArray(paths)) throw new Error('文件路径列表格式无效。')
+    const onlyStrings = paths.filter((item): item is string => typeof item === 'string')
+    return workspace.grantDroppedFiles(assertNonEmptyString(root, '工作区路径'), onlyStrings)
+  })
+
+  handleIpc(IPC.grantsList, async (): Promise<ExternalGrant[]> => {
+    const { workspace } = requireServices()
+    return workspace.listGrants()
+  })
+
+  handleIpc(IPC.grantsRevoke, async (_event, id: unknown): Promise<ExternalGrant[]> => {
+    const { workspace } = requireServices()
+    return workspace.revokeGrant(assertNonEmptyString(id, '授权 ID'))
+  })
+
   /* ------------------------------- sessions ------------------------------- */
 
   handleIpc(IPC.sessionsList, (_event, root: unknown): ChatSession[] => {
@@ -645,6 +690,21 @@ function registerIpcHandlers(): void {
       prompt: assertNonEmptyString(record.prompt, '提示内容'),
       history: Array.isArray(record.history) ? (record.history as AgentChatInput['history']) : [],
       ...(Array.isArray(record.contextFiles) ? { contextFiles: record.contextFiles as string[] } : {}),
+      ...(Array.isArray(record.attachments)
+        ? {
+            attachments: (record.attachments as unknown[])
+              .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+              .map((item) => ({
+                id: String(item.id ?? ''),
+                grantId: String(item.grantId ?? item.id ?? ''),
+                name: String(item.name ?? ''),
+                path: String(item.path ?? ''),
+                ...(typeof item.size === 'number' ? { size: item.size } : {}),
+                ...(typeof item.mtime === 'number' ? { mtime: item.mtime } : {}),
+                ...(typeof item.fileKind === 'string' ? { fileKind: item.fileKind as ExternalGrant['fileKind'] } : {})
+              }))
+          }
+        : {}),
       ...(record.editorContext !== undefined && record.editorContext !== null
         ? { editorContext: parseEditorContext(record.editorContext) }
         : {})

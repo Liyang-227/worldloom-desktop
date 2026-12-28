@@ -25,7 +25,9 @@ export function writeFileAtomicSync(filePath: string, data: string): void {
     fs.renameSync(tmp, filePath)
   } catch (err) {
     try {
-      fs.rmSync(tmp, { force: true })
+      // Node 24 on Windows can abort the process when rmSync touches a non-ASCII path;
+      // unlinkSync is safe and temp siblings are always plain files.
+      fs.unlinkSync(tmp)
     } catch {
       /* ignore cleanup failures */
     }

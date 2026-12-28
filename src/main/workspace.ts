@@ -3,6 +3,8 @@ import type { Dirent, Stats } from 'node:fs'
 import path from 'node:path'
 import type {
   CreateEntryInput,
+  DroppedFilesResult,
+  ExternalGrant,
   FileContent,
   OpenProjectResult,
   ProjectInfo,
@@ -12,39 +14,30 @@ import type {
   TreeNode,
   WriteResult
 } from '@shared/types'
-import { basename, dirname, fileKindFor, isAllowedFileName, sanitizeNewName, sanitizeRelativePath } from '@shared/paths'
+import {
+  MAX_FILE_BYTES,
+  basename,
+  dirname,
+  fileKindFor,
+  isEditableFileName,
+  isReadableFileName,
+  maxBytesForKind,
+  sanitizeNewName,
+  sanitizeRelativePath
+} from '@shared/paths'
 import { countCharacters, countWords } from '@shared/text'
 import { writeFileAtomic } from './fs-utils'
+import { loadReadableFile } from './file-content'
+import type { ExternalGrantStore } from './grants'
 import type { RecentStore } from './storage'
+import { WorkspaceError, type WorkspaceErrorCode } from './workspace-error'
 
-export const MAX_FILE_BYTES = 2 * 1024 * 1024
+export { WorkspaceError, type WorkspaceErrorCode }
+export { MAX_FILE_BYTES }
 export const MAX_SEARCH_HITS = 200
 const MAX_TREE_DEPTH = 32
 const IGNORED_DIRS = new Set(['node_modules'])
 const RESERVED_WINDOWS_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
-
-export type WorkspaceErrorCode =
-  | 'INVALID_INPUT'
-  | 'INVALID_PATH'
-  | 'OUTSIDE_ROOT'
-  | 'NOT_FOUND'
-  | 'NOT_A_FILE'
-  | 'NOT_A_DIRECTORY'
-  | 'ALREADY_EXISTS'
-  | 'UNSUPPORTED_TYPE'
-  | 'TOO_LARGE'
-  | 'IO_ERROR'
-
-/** Error with a stable code so callers (e.g. the agent's propose_file) can tell missing files apart. */
-export class WorkspaceError extends Error {
-  readonly code: WorkspaceErrorCode
-
-  constructor(message: string, code: WorkspaceErrorCode) {
-    super(message)
-    this.name = 'WorkspaceError'
-    this.code = code
-  }
-}
 
 function isNotFound(err: unknown): boolean {
   const code = (err as NodeJS.ErrnoException | null)?.code
@@ -90,7 +83,7 @@ function validateNewName(rawName: string, forFile: boolean): string {
     throw new WorkspaceError(`「${clean}」是系统保留名称，请换一个名称。`, 'INVALID_INPUT')
   }
   if (!forFile) return clean
-  if (fileKindFor(clean)) return clean
+  if (isEditableFileName(clean)) return clean
   if (/\.[A-Za-z0-9]{1,8}$/.test(clean)) {
     throw new WorkspaceError('仅支持 .md、.markdown、.txt 文件。', 'UNSUPPORTED_TYPE')
   }
@@ -106,7 +99,7 @@ export function normalizeProposalPath(rawPath: string): string {
   const name = basename(cleaned)
   if (!name || name === '.' || name === '..') throw new WorkspaceError('文件路径无效。', 'INVALID_PATH')
   let finalName = name
-  if (!fileKindFor(name)) {
+  if (!isEditableFileName(name)) {
     if (/\.[A-Za-z0-9]{1,8}$/.test(name)) {
       throw new WorkspaceError('仅支持 .md、.markdown、.txt 文件。', 'UNSUPPORTED_TYPE')
     }
@@ -125,6 +118,7 @@ export function normalizeProposalPath(rawPath: string): string {
 
 export interface WorkspaceServiceOptions {
   recent?: RecentStore
+  grants?: ExternalGrantStore
   /** Injected deleter (e.g. Electron `shell.trashItem`); defaults to permanent `fs.rm`. */
   trashItem?: (absolutePath: string) => Promise<void>
 }
@@ -136,10 +130,12 @@ export interface WorkspaceServiceOptions {
  */
 export class WorkspaceService {
   private readonly recent?: RecentStore
+  private readonly grants?: ExternalGrantStore
   private readonly trashItem?: (absolutePath: string) => Promise<void>
 
   constructor(options: WorkspaceServiceOptions = {}) {
     this.recent = options.recent
+    this.grants = options.grants
     this.trashItem = options.trashItem
   }
 
@@ -402,21 +398,123 @@ export class WorkspaceService {
 
   private async readExistingFile(rootReal: string, relInput: string): Promise<FileContent> {
     const rel = this.requireRelPath(relInput, '文件路径')
-    if (!isAllowedFileName(basename(rel))) {
-      throw new WorkspaceError('仅支持读取 .md、.markdown、.txt 文件。', 'UNSUPPORTED_TYPE')
+    if (!isReadableFileName(basename(rel))) {
+      throw new WorkspaceError(
+        '暂不支持该文件格式，可读取 Markdown、TXT、代码/配置文本、DOCX、PDF 与常见图片。',
+        'UNSUPPORTED_TYPE'
+      )
     }
     const { real, stat } = await this.resolveExisting(rootReal, rel)
     if (!stat.isFile()) throw new WorkspaceError(`路径不是文件：${rel}`, 'NOT_A_FILE')
-    if (stat.size > MAX_FILE_BYTES) {
-      throw new WorkspaceError(`文件过大（超过 2MB），无法打开：${rel}`, 'TOO_LARGE')
-    }
-    let content: string
     try {
-      content = await fs.readFile(real, 'utf8')
+      return await loadReadableFile(real, rel, fileKindFor(basename(rel)) ?? 'text', stat)
     } catch (err) {
+      if (err instanceof WorkspaceError) throw err
       throw this.ioError(err, `读取文件失败：${rel}`)
     }
-    return { path: rel, content, mtime: stat.mtimeMs, size: Buffer.byteLength(content, 'utf8') }
+  }
+
+  /* ----------------------------- external grants ---------------------------- */
+
+  async listGrants(): Promise<ExternalGrant[]> {
+    return this.grants?.list() ?? []
+  }
+
+  async revokeGrant(id: string): Promise<ExternalGrant[]> {
+    if (!this.grants) return []
+    return this.grants.revoke(id)
+  }
+
+  /** Read a granted file that lives outside the workspace, verifying the grant still matches. */
+  async readExternalGrant(id: string): Promise<FileContent> {
+    if (!this.grants) throw new WorkspaceError('外部文件授权服务不可用。', 'IO_ERROR')
+    const grant = await this.grants.find(id)
+    if (!grant) throw new WorkspaceError('该外部文件没有读取授权，或授权已被撤销。', 'INVALID_INPUT')
+    let real: string
+    let stat: Stats
+    try {
+      real = await fs.realpath(grant.path)
+      stat = await fs.stat(real)
+    } catch (err) {
+      if (isNotFound(err)) throw new WorkspaceError(`外部文件不存在或已被移动：${grant.path}`, 'NOT_FOUND')
+      throw this.ioError(err, `无法访问外部文件：${grant.name}`)
+    }
+    const same = process.platform === 'win32' ? real.toLowerCase() === grant.path.toLowerCase() : real === grant.path
+    if (!same) throw new WorkspaceError('外部文件位置发生变化，请重新授权后再试。', 'OUTSIDE_ROOT')
+    if (!stat.isFile()) throw new WorkspaceError('授权路径不是文件。', 'NOT_A_FILE')
+    const kind = fileKindFor(grant.name) ?? grant.fileKind
+    try {
+      const loaded = await loadReadableFile(real, grant.path, kind, stat)
+      return { ...loaded, readOnly: true }
+    } catch (err) {
+      if (err instanceof WorkspaceError) throw err
+      throw this.ioError(err, `读取外部文件失败：${grant.name}`)
+    }
+  }
+
+  /**
+   * Grant read access to files dropped from the OS. Files inside the current
+   * workspace are returned as workspace-relative paths instead of grants.
+   */
+  async grantDroppedFiles(root: string, paths: string[]): Promise<DroppedFilesResult> {
+    const rootReal = await this.requireRoot(root)
+    const result: DroppedFilesResult = { workspacePaths: [], attachments: [], rejected: [] }
+    const unique = [...new Set((Array.isArray(paths) ? paths : []).filter((p): p is string => typeof p === 'string' && p.trim() !== ''))]
+    if (unique.length > 30) {
+      result.rejected.push({ path: '', reason: '一次最多附加 30 个文件。' })
+    }
+    for (const rawPath of unique.slice(0, 30)) {
+      try {
+        const rawAbs = path.resolve(rawPath)
+        const stat = await fs.stat(rawAbs)
+        if (!stat.isFile()) {
+          result.rejected.push({ path: rawPath, reason: '只能附加文件，不能附加文件夹。' })
+          continue
+        }
+        const real = await fs.realpath(rawAbs)
+        const name = path.basename(real)
+        const kind = fileKindFor(name)
+        if (!kind) {
+          result.rejected.push({
+            path: rawPath,
+            reason: '暂不支持该格式（支持 Markdown、TXT、代码文本、DOCX、PDF、常见图片）。'
+          })
+          continue
+        }
+        if (stat.size > maxBytesForKind(kind)) {
+          result.rejected.push({ path: rawPath, reason: '文件超过该格式的大小上限。' })
+          continue
+        }
+        if (this.isInside(rootReal, real)) {
+          const rel = path.relative(rootReal, real).split(path.sep).join('/')
+          result.workspacePaths.push(rel)
+          continue
+        }
+        if (!this.grants) {
+          result.rejected.push({ path: rawPath, reason: '外部文件授权服务不可用。' })
+          continue
+        }
+        const grant = await this.grants.add({
+          path: real,
+          name,
+          size: stat.size,
+          mtime: stat.mtimeMs,
+          fileKind: kind
+        })
+        result.attachments.push({
+          id: grant.id,
+          grantId: grant.id,
+          name: grant.name,
+          path: grant.path,
+          size: grant.size,
+          mtime: grant.mtime,
+          fileKind: grant.fileKind
+        })
+      } catch (err) {
+        result.rejected.push({ path: rawPath, reason: err instanceof Error ? err.message : String(err) })
+      }
+    }
+    return result
   }
 
   /* --------------------------------- write --------------------------------- */
@@ -440,7 +538,7 @@ export class WorkspaceService {
     }
     const rootReal = await this.requireRoot(root)
     const rel = this.requireRelPath(relInput, '文件路径')
-    if (!isAllowedFileName(basename(rel))) {
+    if (!isEditableFileName(basename(rel))) {
       throw new WorkspaceError('仅支持编辑 .md、.markdown、.txt 文件。', 'UNSUPPORTED_TYPE')
     }
     const targetAbs = path.join(rootReal, ...rel.split('/'))
@@ -493,7 +591,12 @@ export class WorkspaceService {
       return { ok: true, file }
     } catch (err) {
       if (err instanceof WorkspaceError) throw err
-      return { ok: false, error: `保存失败：${err instanceof Error ? err.message : String(err)}` }
+      const code = fsErrorCode(err)
+      return {
+        ok: false,
+        error: `保存失败：${err instanceof Error ? err.message : String(err)}`,
+        ...(code ? { errorCode: code } : {})
+      }
     }
   }
 
@@ -555,12 +658,30 @@ export class WorkspaceService {
 
     let finalName = clean
     if (src.stat.isFile()) {
-      if (!fileKindFor(clean)) {
-        if (/\.[A-Za-z0-9]{1,8}$/.test(clean)) {
-          throw new WorkspaceError('仅支持 .md、.markdown、.txt 文件。', 'UNSUPPORTED_TYPE')
+      const oldKind = fileKindFor(oldName)
+      if (isEditableFileName(oldName)) {
+        // Editable drafts keep the v0.3 rules: md/txt/markdown only, extension auto-completed to the old type.
+        if (!isEditableFileName(clean)) {
+          if (/\.[A-Za-z0-9]{1,8}$/.test(clean)) {
+            throw new WorkspaceError('仅支持 .md、.markdown、.txt 文件。', 'UNSUPPORTED_TYPE')
+          }
+          const oldExt = oldName.includes('.') ? oldName.slice(oldName.lastIndexOf('.')) : '.md'
+          finalName = `${clean}${isEditableFileName(`x${oldExt}`) ? oldExt : '.md'}`
         }
-        const oldExt = oldName.includes('.') ? oldName.slice(oldName.lastIndexOf('.')) : '.md'
-        finalName = `${clean}${fileKindFor(`x${oldExt}`) ? oldExt : '.md'}`
+      } else {
+        // Read-only assets may be renamed too, but must keep their original format family so the
+        // viewer / extractor stays in sync with the bytes on disk.
+        const cleanKind = fileKindFor(clean)
+        if (cleanKind) {
+          if (cleanKind !== oldKind) {
+            throw new WorkspaceError('重命名时请保留原文件类型（原扩展名）。', 'UNSUPPORTED_TYPE')
+          }
+        } else if (/\.[A-Za-z0-9]{1,8}$/.test(clean)) {
+          throw new WorkspaceError('重命名时请保留原文件类型（原扩展名）。', 'UNSUPPORTED_TYPE')
+        } else if (oldKind) {
+          const oldExt = oldName.slice(oldName.lastIndexOf('.'))
+          finalName = `${clean}${oldExt}`
+        }
       }
     } else if (!src.stat.isDirectory()) {
       throw new WorkspaceError('仅支持重命名文件或文件夹。', 'UNSUPPORTED_TYPE')
@@ -728,7 +849,7 @@ export class WorkspaceService {
           if (IGNORED_DIRS.has(name)) continue
           await walk(full, rel)
         } else if (entry.isFile()) {
-          if (!fileKindFor(name)) continue
+          if (!isReadableFileName(name) || !['markdown', 'text', 'code'].includes(fileKindFor(name) ?? '')) continue
           try {
             const st = await fs.stat(full)
             if (!st.isFile() || st.size === 0 || st.size > MAX_FILE_BYTES) continue
@@ -795,7 +916,7 @@ export class WorkspaceService {
           stats.folders += 1
           await walk(full)
         } else if (entry.isFile()) {
-          if (!fileKindFor(name)) continue
+          if (!isEditableFileName(name)) continue
           stats.files += 1
           try {
             const real = await fs.realpath(full)

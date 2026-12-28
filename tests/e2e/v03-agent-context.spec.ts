@@ -39,22 +39,22 @@ test('agent: context attachments are not capped at six; every selected manuscrip
   const guide = page.locator('.wl-guide')
   if ((await guide.getAttribute('data-open')) === 'true') await guide.locator('.wl-guide-toggle').click()
 
-  // All seven project files can be attached at once: one is auto-attached as the active file, the other six via 全选.
-  await expect(page.locator('.agent-context-btn')).toContainText('附上稿件 0')
+  // v0.4: nothing is auto-attached. Every project file, including the active one, is an explicit choice.
+  await expect(page.locator('.agent-context-btn').first()).toContainText('附上稿件 0')
   await page.getByRole('button', { name: '附上稿件' }).click()
   const picker = page.getByRole('dialog', { name: '选择附上的稿件' })
   await expect(picker).toBeVisible()
-  await expect(picker.locator('.context-pop-count')).toContainText('已附 0 篇 + 当前稿件')
+  await expect(picker.locator('.context-pop-count')).toContainText('已附 0 篇')
   await expect(picker.locator('.context-pop-note')).toContainText('7 / 7')
   await picker.getByRole('button', { name: '全选' }).click()
-  await expect(picker.locator('.context-pop-count')).toContainText('已附 6 篇 + 当前稿件')
+  await expect(picker.locator('.context-pop-count')).toContainText('已附 7 篇')
   await expect(picker.locator('.context-file')).toHaveCount(7)
   await expect(picker.locator('.context-file.is-checked')).toHaveCount(7)
   await page.getByRole('button', { name: '附上稿件' }).click()
   await expect(picker).toBeHidden()
-  await expect(page.locator('.agent-context-btn')).toContainText('附上稿件 6')
-  await expect(page.locator('.agent-chips .agent-chip')).toHaveCount(6)
-  await expect(page.locator('.agent-context-btn')).not.toContainText('/6')
+  await expect(page.locator('.agent-context-btn').first()).toContainText('附上稿件 7')
+  await expect(page.locator('.agent-chips .agent-chip')).toHaveCount(7)
+  await expect(page.locator('.agent-context-btn').first()).not.toContainText('/6')
   await expect(page.locator('.agent-composer')).not.toContainText('最多')
 
   // Put a dirty selection in the editor so the live snapshot is non-trivial.
