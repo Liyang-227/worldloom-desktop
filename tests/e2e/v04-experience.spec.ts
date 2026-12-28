@@ -409,6 +409,9 @@ test('external permissions: granted files are listed in the context popover and 
   const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'worldloom-ext-'))
   const outsideFile = path.join(outsideDir, '外部设定.md')
   fs.writeFileSync(outsideFile, '# 外部设定\n只应被授权后读取。\n', 'utf8')
+  // CI runners hand out the 8.3 short form (RUNNER~1); the app displays the
+  // canonical path, so assert against the same long form the renderer sees.
+  const realOutsideFile = fs.realpathSync.native(outsideFile)
   try {
     ctx = await launchWorldloom()
     const { page, errors, sampleRoot } = ctx
@@ -429,7 +432,7 @@ test('external permissions: granted files are listed in the context popover and 
     await expect(extSection).toBeVisible()
     await expect(extSection).toContainText('1 个外部授权')
     await expect(extSection.locator('.context-ext-item')).toContainText('外部设定.md')
-    await expect(extSection.locator('.context-ext-item')).toContainText(outsideFile)
+    await expect(extSection.locator('.context-ext-item')).toContainText(realOutsideFile)
 
     await extSection.getByRole('button', { name: /撤销/ }).click()
     await expect(picker.locator('.context-ext-section')).toHaveCount(0)
