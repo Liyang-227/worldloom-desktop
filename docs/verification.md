@@ -92,10 +92,10 @@
 | --- | --- |
 | `out/main/index.js` | 202,870 B |
 | `out/preload/index.mjs` | 6,832 B |
-| `out/renderer/index.html` | 1.64 kB |
+| `out/renderer/index.html` | 482 B（0.48 kB） |
 | `out/renderer/assets/index-EoE0E1Qm.css` | 209,844 B（204.93 kB） |
 | `out/renderer/assets/index-DegPBKE6.js` | 2,522,108 B（2,463.0 kB） |
-| `out/renderer/assets/Saira-*.woff2`（4 个字重） | 共约 483.7 kB |
+| `out/renderer/assets/Saira-CxmdWE-M.ttf`（可变字体子树集） | 483,700 B（472.36 kB） |
 
 构建通过，渲染构建提示单 chunk >2000 kB 的信息性告警（属于已知性能提示，不影响功能；后续可按路由/功能做动态拆包）。
 
@@ -114,7 +114,7 @@
 
 ### 5.3 安装版冒烟（非 E2E 套件内的临时用例，已删除不随仓库分发）
 
-将安装包装到独立目录 `C:\WorldloomArtifacts\v040-install`（静默 `/S`，退出码 0），使用 Playwright 启动**安装后的** `Worldloom.exe`（`WORLDLOOM_INSTALLED_EXE`），实际验证：
+将安装包装到一个独立的临时安装目录（静默 `/S`，退出码 0），使用 Playwright 启动**安装后的** `Worldloom.exe`（`WORLDLOOM_INSTALLED_EXE`），实际验证：
 
 1. 启动幕（`把散落的设定，织成可续写的世界。`）→ 自动隐藏 → 欢迎页；载入示例世界、打开 README.md、标签栏与五步引导正常显示。
 2. 新建 `资料纪要.docx` 并刷新文件树，节点出现；打开后顶部名称/只读徽标为 DOCX、只读横幅显示「DOCX 文档」并含提取正文、保存按钮与模式切换隐藏（不支持编辑）。
@@ -216,13 +216,27 @@ Get-FileHash dist\Worldloom-0.4.0-Setup.exe.blockmap -Algorithm SHA256
 
 ## 10. 独立干净副本复核与发布状态
 
-- 发布前把源工程同步到不含 `node_modules`、`out`、`dist`、`.tmp`、`test-results`、`playwright-report`、`Worldloom-private`、`docs/endfield-ui-skill` 的干净 GitHub 上传目录 `D:\work\project\worldloom-desktop`（旧版 main 为 v0.3.0 的 `00a10f9`）。镜像使用 robocopy 排除临时/忽略项，仅同步应分发的源码、测试、文档、截图与配置。
+- 发布前把源工程同步到一个不含 `node_modules`、`out`、`dist`、`.tmp`、`test-results`、`playwright-report`、`Worldloom-private`、`docs/endfield-ui-skill` 的干净 GitHub 上传目录（旧版 main 为 v0.3.0 的 `00a10f9`）。镜像使用 robocopy 排除临时/忽略项，仅同步应分发的源码、测试、文档、截图与配置。
 - **干净副本复核（2026-12-29 05:26）**：在无 `node_modules`、`out`、`dist` 的副本中执行 `npm ci --ignore-scripts --no-audit --no-fund`（468 packages，18 s）→ `npm run typecheck` 通过 → `npm test` **97 / 97 通过**（2 文件，1.14 s）→ `npm run build` 通过（2069 modules，3.30 s）。产物与开发目录逐字节同名同 hash：`index-EoE0E1Qm.css` 209.84 kB、`index-DegPBKE6.js` 2,522.11 kB、`Saira-CxmdWE-M.ttf` 483.70 kB。证明仅凭 `package-lock.json` 即可复现本次发布构建，不依赖遗留 `node_modules` 或本地缓存。
-- GitHub Actions CI、Release v0.4.0 与公开资产校验：**见下方「发布后记录」**（发布后回填实际 commit、CI run、Release URL 与 `SHA256SUMS.txt` 下载实测）。
+- GitHub Actions CI、Release v0.4.0 与公开资产校验：已全部通过，实际提交、CI run、Release URL 与公开下载实测见下方「发布后记录」。
 
 ### 发布后记录
 
-- 待发布完成后填写。
+- **提交与标签**：上传仓库 `main` 上先提交 `16b3cbe`（`chore: release Worldloom v0.4.0`，63 个文件变更），随后提交 `65c5d50`（`test: normalize 8.3 short temp paths in external grant E2E`）；注解标签 `v0.4.0` 指向 `65c5d50`。复核时工作区干净，共 233 个跟踪文件，无 `node_modules` / `out` / `dist` / `.tmp` / 报告目录 / 私有原型 / 参考 skill 混入。
+- **GitHub Actions**：
+  - 首次运行 `52389110746`（`16b3cbe`）在 `Electron end-to-end tests` 失败 1 / 32：外部权限用例期望的临时路径是 runner 的 8.3 短路径 `C:\Users\RUNNER~1\...`，而界面显示规范化后的 `C:\Users\runneradmin\...`。这是测试断言的环境差异，不是产品缺陷。
+  - 修复：该用例改用 `fs.realpathSync.native(file)` 得到与界面一致的规范路径（`65c5d50`）；本地单项复测通过。
+  - 重跑运行 **`52390127042`**（`65c5d50`）：**success**，约 4 分 30 秒；typecheck、97 项 Vitest、构建与 `WORLDLOOM_E2E_SCALE=0.8` 下 32 项真实 Electron E2E 全部通过（仅 GitHub 的 Node.js 20 actions 弃用提示，无失败步骤）。
+- **GitHub Release v0.4.0**：已于 2026-12-28T21:37:55Z（北京时间 2026-12-29 05:37:55）发布为 **Latest**（`isDraft=false`、`isPrerelease=false`），地址 <https://github.com/Liyang-227/worldloom-desktop/releases/tag/v0.4.0>。附件三件与本地一致：
+
+  | 附件 | 大小 | GitHub 计算的 sha256 |
+  | --- | --- | --- |
+  | `Worldloom-0.4.0-Setup.exe` | 112,854,879 B | `d3b7d67c504361471456546e927482c68c947ce2800761135e46cedb66e4f001` |
+  | `Worldloom-0.4.0-Setup.exe.blockmap` | 118,210 B | `5f29213669b44e6247ef63f1227a539bca17d01a637c01ad8c2b2ada9b37081c` |
+  | `SHA256SUMS.txt` | 195 B | `901c86dd17e8cd9b8994c9c90e8a8e6b165782047a7576d8f2793f238accb176` |
+
+- **公开下载实测**（未登录、直连）：`.../releases/download/v0.4.0/SHA256SUMS.txt` 返回 HTTP 200 / 195 字节，内容与本地 `dist/SHA256SUMS.txt` 完全一致；`.../Worldloom-0.4.0-Setup.exe` 跟随重定向 302→200，`Content-Length: 112854879`；仓库主页 HTTP 200。说明安装包（仅改测试断言的 `65c5d50` 不改变应用代码与打包产物）与发布附件可被公开访问。
+- 独立发布审计（只读子代理核对仓库、文档、资产摘要与 GitHub 状态）确认：233 个跟踪文件、无敏感路径/凭据、文档口径一致；其指出的 CI 失败、Saira 资产名与发布占位项已在本次收尾中全部处理。
 
 ---
 
